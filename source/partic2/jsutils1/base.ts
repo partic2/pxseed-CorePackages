@@ -512,8 +512,8 @@ export let requirejs = {
         //partic2-iamdee feature
         return (localRequire as any).localRequireModule
     },
-    definingHook:null as ((defineParameter:{moduleId:string,dependencies:string[],defineFactory: Function})=>void)[]|null,
-    async addDefiningHook(hook:(defineParameter:{moduleId:string,dependencies:string[],defineFactory: Function})=>void){
+    definingHook:null as ((defineParameter:{moduleId:string,dependencies:string[],factory: Function})=>void)[]|null,
+    async addDefiningHook(hook:(defineParameter:{moduleId:string,dependencies:string[],factory: Function})=>void){
         //partic2-iamdee feature
         if(this.definingHook===null){
             this.definingHook=[];
@@ -522,7 +522,7 @@ export let requirejs = {
                 this.definingHook.push(onDefining);
             }
             require.config({
-                onDefining:(defineParameter:{moduleId:string,dependencies:string[],defineFactory: Function})=>{
+                onDefining:(defineParameter:{moduleId:string,dependencies:string[],factory: Function})=>{
                     if(this.definingHook!=null){
                         for(let t1 of this.definingHook){
                             t1(defineParameter);
