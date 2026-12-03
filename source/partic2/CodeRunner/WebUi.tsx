@@ -57,7 +57,7 @@ export interface CodeCellControl{
     setCellInput(input:string):void;
     setCellOutput(output:any,resultVariable?:string|null):void
     getCellInputHtml?:()=>string|null;
-    setCellInputHtml?:(html:string)=>void;
+    setCellInputHtml?:(html:string)=>Promise<void>;
     getContainerDiv():HTMLDivElement|null;
     setAsEditTarget():Promise<void>
     close():void
@@ -300,14 +300,14 @@ export class CodeCell<Props={}> extends JsxClassComponent<Props&CodeCellProps> i
     getCellInputHtml(){
         return this.reactCodeInput.current?.getHtml()??null;
     }
-    setCellInputHtml(html:string){
+    async setCellInputHtml(html:string){
         let input1=this.reactCodeInput.current;
         if(input1==undefined)return;
         let caret:number|null=null;
         if(input1.isEditing()){
             caret=input1.getTextCaretOffset();
         }
-        input1.setHtml(html);
+        await input1.setHtml(html);
         if(caret!=null){
             input1.setTextCaretOffset(caret);
         }

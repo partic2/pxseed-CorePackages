@@ -1,5 +1,5 @@
 
-import { objectPickField } from 'partic2/jsutils1/base';
+import { objectPickField, requirejs, sleep } from 'partic2/jsutils1/base';
 import * as React from 'preact'
 import { docNode2text, text2html } from './utils';
 import { JsxClassComponent, ReactRefEx } from './domui';
@@ -23,6 +23,7 @@ interface HistoryEntry{
     time:number;
 }
 
+let __name__=requirejs.getLocalRequireModule(require);
 
 const UNDO_LIMIT = 30;
 const MERGE_MS = 800;
@@ -192,14 +193,14 @@ export class TextEditor<Props={}> extends JsxClassComponent<Props&TextEditorProp
             return;
         }
     }
-
-    async componentDidMount(): Promise<void> {
-        let div1=await this.rref.div1.waitValid();
-        div1.addEventListener('compositionstart',(ev)=>this.onCompositionStart(ev as any));
-        div1.addEventListener('compositionend',(ev)=>this.onCompositionEnd(ev as any));
-        div1.addEventListener('compositionupdate',(ev)=>this.divAttr?.onCompositionUpdate?.(ev as any));
-
-        this.commitHistory('other',false);
+    protected override async _initialize(): Promise<void> {
+        this.reactComponentLifecycleEvent.componentDidMount.setListener(__name__+'.TextEditor',async ()=>{
+            let div1=await this.rref.div1.waitValid();
+            div1.addEventListener('compositionstart',(ev)=>this.onCompositionStart(ev as any));
+            div1.addEventListener('compositionend',(ev)=>this.onCompositionEnd(ev as any));
+            div1.addEventListener('compositionupdate',(ev)=>this.divAttr?.onCompositionUpdate?.(ev as any));
+            this.commitHistory('other',false);
+        })
     }
 
     jsx(props?: Readonly<React.Attributes & { children?: React.ComponentChildren; ref?: React.Ref<any> | undefined; }> | undefined, state?: Readonly<{}> | undefined, context?: any): React.ComponentChild {
@@ -269,7 +270,10 @@ export class TextEditor<Props={}> extends JsxClassComponent<Props&TextEditorProp
         return this.rref.div1.current?.innerHTML;
     }
 
-    setHtml(html:string){
+    async setHtml(html:string){
+        if(this.rref.div1.current==null){
+            await Promise.race([this.rref.div1.waitValid(),sleep(16)])
+        }
         if(this.rref.div1.current){
             this.rref.div1.current.innerHTML=html;
         }
@@ -280,12 +284,12 @@ export class TextEditor<Props={}> extends JsxClassComponent<Props&TextEditorProp
         return docNode2text(this.rref.div1.current!).concat();
     }
 
-    setPlainText(text:string,opt?:{record?:boolean}){
+    async setPlainText(text:string,opt?:{record?:boolean}){
         if(text==''){
             //firefox prefer this.
-            this.setHtml('');
+            await this.setHtml('');
         }else{
-            this.setHtml(text2html(text))
+            await this.setHtml(text2html(text))
         }
         if(opt?.record){
             this.commitHistory('other',false);

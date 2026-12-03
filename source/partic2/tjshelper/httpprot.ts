@@ -106,8 +106,10 @@ export class ExtendHttpRequest extends Request{
 		let savedMethod=init?.method
 		if(init?.method==='CONNECT'){
 			delete init.method
-			if(typeof input==='string' && !input.startsWith('http:')){
-				input='http:'+input;
+			if(typeof input==='string'){
+				try { new URL(input); } catch {
+					input='http://'+input;
+				}
 			}
 		}
 		super(input,init);
@@ -169,11 +171,14 @@ class WebSocketStreamHandler{
 						length = (await this.readForNBytesView(2)).getUint16(0, false);
 						idx += 2;
 					} else if (length == 127) {
-						view=(await this.readForNBytesView(8));
-						if (view.getUint32(0, false) != 0) {
-							this.close(1009, "");
+						let lenView = await this.readForNBytesView(8);
+						let high = lenView.getUint32(0, false);
+						let low = lenView.getUint32(4, false);
+						if (high !== 0 || low > Number.MAX_SAFE_INTEGER) {
+							await this.close(1009, "Payload too large");
+							throw new Error("WebSocket frame payload too large");
 						}
-						length = view.getUint32(4, false);
+						length = low;
 					}
 				}
 				let maskBytes;
@@ -255,8 +260,7 @@ class WebSocketStreamHandler{
 			b2 |= 127;
 			view.setUint8(0, b1);
 			view.setUint8(1, b2);
-			view.setUint32(2, 0, false);
-			view.setUint32(6, length, false);
+			view.setBigUint64(2, BigInt(length), false);
 		}
 		let bufs=[buf];
 		if(this.sendWithMask()){
@@ -737,11 +741,8 @@ export class HttpClient{
 		let purl=new URL(req.url);
 		let {r,w}=await this.connector(purl);
 		let cid=purl.origin+'/ws'+GenerateRandomString();
-		if(this.connections[cid]==undefined){
-			let newConn=await this.connector(purl);
-			this.connections[cid]={r:newConn.r,w:newConn.w,idle:false};
-			Promise.race([newConn.w.closed,newConn.r.closed]).then(()=>{delete this.connections[cid]});
-		}
+		this.connections[cid]={r,w,idle:false};
+		Promise.race([w.closed,r.closed]).then(()=>{delete this.connections[cid]});
 		req.headers.set('Upgrade','websocket');
 		req.headers.set('Connection','Upgrade')
 		req.headers.set('Sec-WebSocket-Key','dGhlIHNhbXBsZSBub25jZQ==');
