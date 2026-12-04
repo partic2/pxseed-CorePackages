@@ -324,6 +324,47 @@ export function setupAsyncHook(){
 				Task.currentTask=task;
 			}
 		}
+		//for await (const x of Promise.__onAsyncIter(expr)) body
+		(Promise as any).__onAsyncIter=(iterable:any)=>{
+			const onAwait=(Promise as any).__onAwait as (p:PromiseLike<any>)=>Promise<any>
+			const isThenable=(v:any)=>v!=null && typeof v.then==='function'
+			const wrapSyncStep=(r:any)=>{
+				if(r.done || !isThenable(r.value))return r
+				return onAwait(r.value).then((value:any)=>({done:false,value}))
+			}
+			if(iterable!=null && typeof iterable[Symbol.asyncIterator]==='function'){
+				return {
+					[Symbol.asyncIterator](){
+						const inner=iterable[Symbol.asyncIterator]()
+						return {
+							next:(...args:any[])=>onAwait(Promise.resolve().then(()=>inner.next(...args))),
+							return:(...args:any[])=>onAwait(Promise.resolve().then(()=>inner.return!=null?inner.return(...args):{done:true,value:undefined})),
+							throw:(...args:any[])=>onAwait(Promise.resolve().then(()=>{
+								if(inner.throw!=null)return inner.throw(...args)
+								throw args[0]
+							}))
+						}
+					}
+				}
+			}
+			if(iterable==null || typeof iterable[Symbol.iterator]!=='function'){
+				throw new TypeError('value is not iterable')
+			}
+			//Adapt a sync iterable like AsyncFromSyncIterator does: a yielded value may be a thenable.
+			return {
+				[Symbol.asyncIterator](){
+					const inner=iterable[Symbol.iterator]()
+					return {
+						next:(...args:any[])=>onAwait(Promise.resolve().then(()=>inner.next(...args))).then(wrapSyncStep),
+						return:(...args:any[])=>onAwait(Promise.resolve().then(()=>inner.return!=null?inner.return(...args):{done:true,value:undefined})).then(wrapSyncStep),
+						throw:(...args:any[])=>onAwait(Promise.resolve().then(()=>{
+							if(inner.throw!=null)return inner.throw(...args)
+							throw args[0]
+						})).then(wrapSyncStep)
+					}
+				}
+			}
+		}
 	}
 }
 
