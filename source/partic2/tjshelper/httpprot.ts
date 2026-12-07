@@ -6,8 +6,10 @@ import { TjsReaderDataSource, TjsWriterDataSink } from "partic2/tjshelper/tjsuti
 
 const decode=TextDecoder.prototype.decode.bind(new TextDecoder());
 const encode=TextEncoder.prototype.encode.bind(new TextEncoder());
-const mimeDb={
+
+export let extensionMimeMap:Record<string,string|undefined>={
 	"js": "application/javascript",
+	"mjs": "application/javascript",
 	"json": "application/json",
 	"bin": "application/octet-stream",
 	"exe": "application/octet-stream",
@@ -866,6 +868,9 @@ export class SimpleFileServer{
 	showIndex=true;
 	cacheControl:(filePath:string)=>Promise<{maxAge:number}|'no-cache'|'no-store'>=async (filepath:string)=>({maxAge:86400})
 	interceptor:(filePath:string)=>Promise<Response|null>=async ()=>null;
+	getMimeFromExtension(ext:string){
+		return extensionMimeMap[ext];
+	}
 	async fetch(req:Request){
 		let {pathname}=new URL(req.url)
         let filepath=decodeURIComponent(pathname.substring(this.pathStartAt));
@@ -902,8 +907,9 @@ export class SimpleFileServer{
 				if(extStartAt>=0){
 					ext=fileName.substring(extStartAt+1);
 				}
-				if(ext in mimeDb){
-					headers.set('content-type',(mimeDb as any)[ext]);
+				let mime=this.getMimeFromExtension(ext);
+				if(mime!=undefined){
+					headers.set('content-type',mime);
 				}
 				if(statResult.size<0x8192){
 					headers.set('content-length',String(statResult.size));

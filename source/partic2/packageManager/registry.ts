@@ -138,6 +138,12 @@ export async function UpgradeCorePackages(){
                 }
             }
         }
+        try{
+            await RepositoriesRegistry.updateScopeRepo('partic2',builtinPartic2Repos)
+        }catch(err:any){
+            log.error('UpgradeCorePackages:updateScopeRepo failed with '+err.toString());
+        }
+        
     }
     try{
         await updatePackagesDatabase();
@@ -190,29 +196,19 @@ interface RepoConfig{
         scope?:{[name:string]:string[]}
     }
 };
+
+let builtinPartic2Repos=[
+    'https://gitee.com/partic/pxseed-${subname}.git',
+    'https://cnb.cool/partic2/pxseed-${subname}.git',
+    'https://github.com/partic2/pxseed-${subname}.git'
+];
 let initRepoConfig:RepoConfig={
     version:1,
     repositories:{scope:{
-        'partic2':[
-            'https://gitee.com/partic/pxseed-${subname}.git',
-            'https://github.com/partic2/pxseed-${subname}.git'
-        ],
-        'pxprpc':[
-            'https://gitee.com/partic/pxseed-pxprpc.git',
-            'https://github.com/partic2/pxseed-pxprpc.git'
-        ],
-        'pxseedBuildScript':[
-            'https://gitee.com/partic/pxseed-pxseedBuildScript.git',
-            'https://github.com/partic2/pxseed-pxseedBuildScript.git'
-        ],
-        'pxseedServer2023':[
-            'https://gitee.com/partic/pxseed-pxseedServer2023.git',
-            'https://github.com/partic2/pxseed-pxseedServer2023.git'
-        ]
+        'partic2':builtinPartic2Repos
     }}
 }
-
-let RepositoriesRegistry={
+export let RepositoriesRegistry={
     ensureRepoCfg:async function(){
         let pkgdb=await kvStore(pkgdbName);
         let repoCfg=await pkgdb.getItem('repo') as RepoConfig|null;
@@ -240,20 +236,30 @@ let RepositoriesRegistry={
         let pkgdb=await kvStore(pkgdbName);
         await pkgdb.setItem('repo',repoCfg);
     },
+    updateScopeRepo:async function(scopeName:string,repos:string[]){
+        //!repo remove from repos
+        let cur=new Set(await RepositoriesRegistry.getScopeRepo(scopeName)??[]);
+        for(let t1 of repos){
+            let repoFlags=t1.charAt(0);
+            if(!['!'].includes(repoFlags)){
+                repoFlags=''
+            }else{
+                t1=t1.substring(1);
+            }
+            if(repoFlags==='!'){
+                cur.delete(t1);
+            }else{
+                cur.add(t1);
+            }
+        }
+        await RepositoriesRegistry.setScopeRepo(scopeName,Array.from(cur));
+    },
     upgradeFromPkgConfig:async function(pkgConfig:PackageManagerConfig|null){
         if(pkgConfig?.repositories !=undefined){
             for(let scopeName in pkgConfig.repositories){
                 let toMerge=pkgConfig.repositories![scopeName];
                 assert(toMerge instanceof Array);
-                let repos=new Set(await RepositoriesRegistry.getScopeRepo(scopeName));
-                for(let t1 of toMerge){
-                    if(t1.charAt(0)==='!'){
-                        repos.delete(t1.substring(1));
-                    }else{
-                        repos.add(t1);
-                    }
-                }
-                await RepositoriesRegistry.setScopeRepo(scopeName,Array.from(repos))
+                await RepositoriesRegistry.updateScopeRepo(scopeName,toMerge);
             }
         }
     }
