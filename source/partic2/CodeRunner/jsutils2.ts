@@ -127,6 +127,7 @@ export class ExtendStreamReader implements ReadableStreamDefaultReader<Uint8Arra
 		throw new Error('Too much read try');
 	}
     async readInto(buffer:Uint8Array,writePos?:Ref2<number>){
+		if(buffer.byteLength-(writePos?.get()??0)<=0)return 0;
         let nextPart=await this.read();
         if(nextPart.value!=undefined){
             let writeAt=0;
@@ -425,17 +426,17 @@ export class ArrayWrap3<T> extends ArrayWrap2<T>{
 	}
 	//indexs must be unique
 	deleteByIndexs(indexs:Array<number>){
-		let indexs2=[...indexs].sort();
+		let indexs2=[...indexs].sort((a, b) => a - b);
 		let arr=this.arr();
 		indexs2.forEach((v,i)=>{arr.splice(v-i,1);})
 	}
 	insertBefore(indexs:Array<number>,e:T){
-		let indexs2=[...indexs].sort();
+		let indexs2=[...indexs].sort((a, b) => a - b);
 		let arr=this.arr();
 		indexs2.forEach((v,i)=>{arr.splice(v+i,0,e);})
 	}
 	insertAfter(indexs:Array<number>,e:T){
-		let indexs2=[...indexs].sort();
+		let indexs2=[...indexs].sort((a, b) => a - b);
 		let arr=this.arr();
 		indexs2.forEach((v,i)=>{arr.splice(v+i+1,0,e);})
 	}

@@ -107,7 +107,9 @@ async function runCommand(cmd:string,cwd?:string){
 }
 
 export async function startServer(){
-    await loadConfig()
+    //Set default port to 8088,To avoid conflict with pxseedloader(which use 2081)
+    config.listenOn!.port=8088
+    await loadConfig();
     httpServ.on('upgrade',async (nodereq,socket,head)=>{
         if(nodereq.headers['upgrade']?.toLowerCase()==='websocket'){
             let stream={
@@ -157,6 +159,7 @@ export async function startServer(){
                 socket.destroy();
             }else{
                 await p._ws.closed.get();
+                stream.w.close();
             }
         }
     });

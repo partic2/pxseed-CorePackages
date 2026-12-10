@@ -304,23 +304,29 @@ class WebSocketStreamHandler{
 			}
 		}
 	}
+	closeMutex=new mutex();
 	async close(code?: number, reason?: string) {
-		if(!this.closed.done){
-			this.closed.setResult(true);
-			const opcode = WebSocketOpcodeConst.CLOSE;
-			let buffer: Uint8Array;
-			let reasonU8: Uint8Array | undefined;
-			if (reason != undefined) reasonU8 = encode(reason);
-			if (code != undefined) {
-				buffer = new Uint8Array(reasonU8!.length + 2);
-				const view = new DataView(buffer.buffer);
-				view.setUint16(0, code, !1);
-				buffer.set(reasonU8!, 2);
-			} else {
-				buffer = new Uint8Array(0);
+		await this.closeMutex.exec(async ()=>{
+			if(!this.closed.done){
+				try{
+					const opcode = WebSocketOpcodeConst.CLOSE;
+					let buffer: Uint8Array;
+					let reasonU8: Uint8Array | undefined;
+					if (reason != undefined) reasonU8 = encode(reason);
+					if (code != undefined) {
+						buffer = new Uint8Array(reasonU8!.length + 2);
+						const view = new DataView(buffer.buffer);
+						view.setUint16(0, code, !1);
+						buffer.set(reasonU8!, 2);
+					} else {
+						buffer = new Uint8Array(0);
+					}
+					await this.writeFrame(opcode, [buffer]);
+				}finally{
+					this.closed.setResult(true);
+				}
 			}
-			await this.writeFrame(opcode, [buffer]);
-		}
+		})
 		this.queuedRecvData.cancelWaiting();
 	}
 	static KEY_SUFFIX = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";

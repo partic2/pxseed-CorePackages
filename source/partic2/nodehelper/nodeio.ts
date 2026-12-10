@@ -85,6 +85,9 @@ export class NodeWritableDataSink implements UnderlyingSink<Uint8Array>{
 	async write(chunk: Uint8Array, controller: WritableStreamDefaultController): Promise<void>{
 		this.nodeWritable.write(chunk)
 	}
+    close(): void | PromiseLike<void>{
+        this.nodeWritable.end();
+    }
 }
 
 
