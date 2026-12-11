@@ -2,7 +2,7 @@
 import * as React from 'preact'
 import { css as baseCss, JsxClassComponent, ReactRefEx } from './domui';
 import { DefaultWindowComponent, ensureRootWindowContainer, language, rootWindowGroup, WindowComponentProps, css as windowCss, WindowGroup } from './window';
-import {GenerateRandomString, GetCurrentTime, Ref2, assert, copy, future, mutex, objectPickField, requirejs, sleep} from 'partic2/jsutils1/base'
+import {GenerateRandomString, GetCurrentTime, Ref2, assert, copy, future, mutex, requirejs, sleep} from 'partic2/jsutils1/base'
 import { appendFloatWindow, removeFloatWindow, WindowComponent } from './window';
 import { getIconUrl } from 'partic2/pxseedMedia1/index1';
 import { DynamicPageCSSManager, GetPersistentConfig, SavePersistentConfig } from 'partic2/jsutils1/webutils';
@@ -208,8 +208,13 @@ openNewWindowPipeline.arr().push({name:__name__+'.openNewWindowLayoutWindow',han
     if(options.windowOptions?.borderless!=true){
         let layout1=context.request?.initialLayout??null;
         if(layout1==null &&options.layoutHint!=undefined && config1.savedWindowLayout[options.layoutHint]!=undefined){
-            layout1=objectPickField(config1.savedWindowLayout[options.layoutHint],['left','top','width','height']) as any;
-            config1.savedWindowLayout[options.layoutHint].time=GetCurrentTime().getTime();
+            //Ignore invalid geometry(Left by a clamp against a zero size window group),
+            //so the window falls back to size-to-content instead of staying broken.
+            let saved=config1.savedWindowLayout[options.layoutHint];
+            layout1={left:Number.isFinite(saved.left)?saved.left:0,top:Number.isFinite(saved.top)?saved.top:0};
+            if(typeof saved.width=='number' && Number.isFinite(saved.width) && saved.width>0)(layout1 as any).width=saved.width;
+            if(typeof saved.height=='number' && Number.isFinite(saved.height) && saved.height>0)(layout1 as any).height=saved.height;
+            saved.time=GetCurrentTime().getTime();
             await SavePersistentConfig(__name__,config1);
         }
         if(layout1==null){
@@ -235,13 +240,20 @@ openNewWindowPipeline.arr().push({name:__name__+'.openNewWindowLayoutWindow',han
         await window1.layout(layout1);
         if(options.layoutHint!=undefined){
             context.result!.saveWindowPosition=async ()=>{
+                let window1=await windowRef.waitValid();
+                //Maximized/fullscreen(mobile mode)geometry must not replace the user's free position.
+                if((window1 as DefaultWorkspaceWindowComponent).getMaximized?.()===true)return;
+                let layout1=window1.currentLayout;
+                if(!Number.isFinite(layout1.left)||!Number.isFinite(layout1.top))return;
+                if(layout1.width!=undefined && !(Number.isFinite(layout1.width) && layout1.width>0))return;
+                if(layout1.height!=undefined && !(Number.isFinite(layout1.height) && layout1.height>0))return;
                 config1=await GetPersistentConfig(__name__);
                 if(config1.savedWindowLayout==undefined)config1.savedWindowLayout={};
-                config1.savedWindowLayout[options.layoutHint!]={time:GetCurrentTime().getTime(),...(await windowRef.waitValid()).currentLayout};
+                config1.savedWindowLayout[options.layoutHint!]={time:GetCurrentTime().getTime(),...layout1};
                 let allEnt=Array.from(Object.entries(config1.savedWindowLayout!));
                 if(allEnt.length>16){
                     allEnt.sort((a,b)=>(a[1].time??0)-(b[1].time??0));
-                    for(let t1=0;allEnt.length-16;t1++){
+                    for(let t1=0;t1<allEnt.length-16;t1++){
                         delete config1.savedWindowLayout![allEnt[t1][0]]
                     }
                 }

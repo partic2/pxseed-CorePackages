@@ -77,7 +77,7 @@ export class PxprpcIoFromTjsStream implements Io{
 }
 
 
-export class TlsStream{
+export class TjsTlsStream{
 	protected plainReadBuffer!:ReadableStreamDefaultController<Uint8Array>
 	protected cipherReadQueue=new Array<Uint8Array>();
 	protected plainWriteQueue=new Array<Uint8Array>();
@@ -96,7 +96,10 @@ export class TlsStream{
 		}
 	});
 	constructor(protected underlying:{r:ReadableStream<Uint8Array>,w:WritableStream},public servername?:string){
-		this.pump()
+	}
+	async init(){
+		this.pump();
+		return this;
 	}
 	async pump(){
 		let {TjsTlsClient}=await import('./tjsenv');
@@ -178,6 +181,17 @@ export class TlsStream{
 	}
 }
 
+export async function createTlsStream(underlying:{r:ReadableStream<Uint8Array>,w:WritableStream},servername?:string):Promise<{r:ReadableStream<Uint8Array>,w:WritableStream}>{
+	if(globalThis.tjs!=undefined && globalThis.__pxprpc4tjs__!=undefined){
+		return await new TjsTlsStream(underlying,servername).init();
+	}else if(globalThis.process?.versions?.node!=undefined){
+		let nodeio=await import('partic2/nodehelper/nodeio');
+		return await new nodeio.NodeTlsStream(underlying,servername).init();
+	}else{
+		throw new Error('Not implemented');
+	}
+}
+
 
 let polyfillHttpClient:HttpClient|null=null;
 
@@ -187,7 +201,7 @@ async function ensurePolyfillHttpClient(){
 		let {HttpClient}=await import('./httpprot')
 		polyfillHttpClient=new HttpClient();
 		polyfillHttpClient.setConnectorTjs((await buildTjs()).connect);
-		polyfillHttpClient.makeSsl=async (underlying,servername)=>new TlsStream(underlying,servername)
+		polyfillHttpClient.makeSsl=async (underlying,servername)=>createTlsStream(underlying,servername);
 	}
 }
 

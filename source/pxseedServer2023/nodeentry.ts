@@ -38,9 +38,17 @@ export let httpOnRequest=new Ref2(async (nodereq:IncomingMessage,noderes: Server
         duplex:'half'
     } as RequestInit);
     let resp=await defaultHttpHandler.onfetch(req);
+    let setCookies:string[]=[];
     resp.headers.forEach((v,k)=>{
-        noderes.setHeader(k,v);
+        if(k.toLowerCase()==='set-cookie'){
+            setCookies.push(v);
+        }else{
+            noderes.setHeader(k,v);
+        }
     });
+    if(setCookies.length>0){
+        noderes.setHeader('set-cookie',setCookies);
+    }
     noderes.statusCode=resp.status;
     if(resp.body!=null){
         Readable.fromWeb(resp.body as any).pipe(noderes,{end:true});

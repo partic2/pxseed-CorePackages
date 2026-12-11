@@ -91,14 +91,14 @@ export class NodeWritableDataSink implements UnderlyingSink<Uint8Array>{
 }
 
 
-export class TlsStream{
+export class NodeTlsStream{
 
     protected nodeDuplex?:Duplex
     protected tlsConn?:tls.TLSSocket
     r:ReadableStream=new ReadableStream();
     w:WritableStream=new WritableStream();
 	constructor(protected underlying:{r:ReadableStream<Uint8Array>,w:WritableStream},public servername?:string){}
-    async connect():Promise<{r:ReadableStream<Uint8Array>,w:WritableStream}>{
+    async init():Promise<{r:ReadableStream<Uint8Array>,w:WritableStream}>{
         this.nodeDuplex=Duplex.fromWeb({readable:this.underlying.r as any,writable:this.underlying.w});
         this.tlsConn=tls.connect({servername:this.servername,socket:this.nodeDuplex})
         this.r=new ReadableStream(new NodeReadableDataSource(this.tlsConn));
@@ -124,7 +124,7 @@ export async function newHttpClientForNodeJs(){
     let {buildTjs} =await import('partic2/tjshelper/tjsbuilder');
     let client=new HttpClient();
     client.setConnectorTjs((await buildTjs()).connect);
-    client.makeSsl=async (underlying,servername)=>new TlsStream(underlying,servername).connect()
+    client.makeSsl=async (underlying,servername)=>new NodeTlsStream(underlying,servername).init()
     return client
 }
 
