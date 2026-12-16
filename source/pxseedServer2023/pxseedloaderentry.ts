@@ -23,6 +23,57 @@ export let pxprpcJavaRtbClient:RpcExtendClient1|null=null
 
 let cachedLoaderInfo:({pxseedLoaderDataDir:string,processTag:string,hostFlags:string,releasePseedLoaderFlagsFile:Record<string,string>})|null=null;
 
+function parseFlagsFileContent(text:string){
+    let t2:Record<string,string>={};
+    for(let t1 of text.split(/\n/)){
+        let sep=t1.indexOf('=');
+        if(sep>=0){
+            t2[t1.substring(0,sep).trim()]=t1.substring(sep+1);
+        }else{
+            t2[t1.trim()]='';
+        }
+    }
+    return t2;
+}
+
+function joinPath(base:string,...parts:string[]){
+    let sep=base.includes('\\')?'\\':'/';
+    let result=base;
+    for(let part of parts){
+        if(result.endsWith('/')||result.endsWith('\\')){
+            result+=part;
+        }else{
+            result+=sep+part;
+        }
+    }
+    return result;
+}
+
+function getBundleResDir(){
+    let wwwroot=getWWWRoot();
+    let sep=wwwroot.includes('\\')?'\\':'/';
+    let parts=wwwroot.split(sep);
+    return [...parts.slice(0,parts.length-3),'res'].join(sep);
+}
+
+async function copyTreeTo(tjs:Awaited<ReturnType<typeof buildTjs>>,source:string,destination:string){
+    let srcFile=await tjs.stat(source);
+    if(srcFile.isDirectory){
+        await tjs.makeDir(destination,{recursive:true});
+            for await(let entry of await tjs.readDir(source)){
+            let sourcePath=joinPath(source,entry.name);
+            let destinationPath=joinPath(destination,entry.name);
+            if(entry.isDirectory){
+                await copyTreeTo(tjs,sourcePath,destinationPath);
+            }else if(entry.isFile){
+                await tjs.copyFile(sourcePath,destinationPath);
+            }
+        }
+    }else{
+        await tjs.copyFile(source,destination);
+    }
+}
+
 export async function ensurePxprpcJavaRtbClient(){
     if(pxprpcJavaRtbClient!==null)return pxprpcJavaRtbClient;
     let io1=await PxprpcRtbIo.connect('/pxprpc/runtime_bridge/java/0')
@@ -34,32 +85,67 @@ export async function getLoaderInfo() {
     if(cachedLoaderInfo==null){
         let __v1 = await getRpcFunctionOn(pxprpcRuntimeBridgeClient!,'pxprpc_PxseedLoader.getLoaderInfo', '->b');
         let __v2 = await __v1!.call();
-        cachedLoaderInfo=new TableSerializer().load(__v2).toMapArray()[0];
-        const parseFlagsFileContent=(text:string)=>{
-            let t2:Record<string,string>={};
-            for(let t1 of text.split(/\n/)){
-                let sep=t1.indexOf('=');
-                if(sep>=0){
-                    t2[t1.substring(0,sep).trim()]=t1.substring(sep+1);
-                }else{
-                    t2[t1.trim()]='';
-                }
-            }
-            return t2;
-        }
-        if(cachedLoaderInfo!.hostFlags.includes(' __ANDROID__ ')){
+        let loaderInfo=new TableSerializer().load(__v2).toMapArray()[0];
+        let isAndroid=loaderInfo.hostFlags.includes(' __ANDROID__ ');
+        if(isAndroid){
             let readApkAssetAsText=await getRpcFunctionOn(await ensurePxprpcJavaRtbClient(),'AndroidHelper.Sysbase.readApkAssetAsText','s->s');
             let flagsFile=await readApkAssetAsText!.call('res/pxseedloader-flags.txt');
-            cachedLoaderInfo!.releasePseedLoaderFlagsFile=parseFlagsFileContent(flagsFile);
+            loaderInfo.releasePseedLoaderFlagsFile=parseFlagsFileContent(flagsFile);
         }else{
-            let sep=getWWWRoot().includes('\\')?'\\':'/';
-            let parts=getWWWRoot().split(sep);
             let tjs=await buildTjs();
-            let flagsFile=utf8conv(await tjs.readFile([...parts.slice(0,parts.length-3),'res','pxseedloader-flags.txt'].join(sep)));
-            cachedLoaderInfo!.releasePseedLoaderFlagsFile=parseFlagsFileContent(flagsFile);
+            let flagsFile=utf8conv(await tjs.readFile(joinPath(getBundleResDir(),'pxseedloader-flags.txt')));
+            loaderInfo.releasePseedLoaderFlagsFile=parseFlagsFileContent(flagsFile);
         }
+        cachedLoaderInfo=loaderInfo;
     }
     return cachedLoaderInfo;
+}
+
+export async function updateLoaderDataFromBundlePath(path:string){
+    let loaderInfo=await getLoaderInfo();
+    let isAndroid=loaderInfo!.hostFlags.includes(' __ANDROID__ ');
+    let dataDir=loaderInfo!.pxseedLoaderDataDir;
+    if(isAndroid){
+        let copyAssets=await getRpcFunctionOn(await ensurePxprpcJavaRtbClient(),'AndroidHelper.Sysbase.copyAssets','ss->s');
+        await copyAssets!.call(['res',path].join('/'),[dataDir,path].join('/'));
+    }else{
+        let sep=getWWWRoot().includes('\\')?'\\':'/';
+        await copyTreeTo(tjs,[getBundleResDir(),path].join(sep),[dataDir,path].join(sep));
+    }
+    cachedLoaderInfo=null;
+    console.warn('pxseedloader data directory updated from bundle, restart to apply all changes.');
+    return true;
+}
+
+let bundleUpdateFiles=['tjs-initialize','pxseedloader-flags.txt','boot0.js'];
+
+async function updateLoaderDataFromBundle(){
+    let loaderInfo=await getLoaderInfo();
+    let dataDir=loaderInfo!.pxseedLoaderDataDir;
+    let bundleBuildTime=Number.parseInt(loaderInfo!.releasePseedLoaderFlagsFile['buildTime']??'',10);
+    if(!Number.isFinite(bundleBuildTime)){
+        return false;
+    }
+    let tjs=await buildTjs();
+    let dataBuildTime=-1;
+    try{
+        let dataFlags=parseFlagsFileContent(utf8conv(await tjs.readFile(joinPath(dataDir,'pxseedloader-flags.txt'))));
+        let parsed=Number.parseInt(dataFlags['buildTime']??'',10);
+        if(Number.isFinite(parsed)){
+            dataBuildTime=parsed;
+        }
+    }catch(err){
+    }
+    if(bundleBuildTime<=dataBuildTime){
+        return false;
+    }
+    console.warn(`pxseedloader bundle(${bundleBuildTime}) is newer than data directory(${dataBuildTime}), updating...`);
+    for(let path of bundleUpdateFiles){
+        await updateLoaderDataFromBundlePath(path);
+    }
+    cachedLoaderInfo=null;
+    console.warn('pxseedloader data directory updated from bundle, restart to apply all changes.');
+    return true;
 }
 
 export async function getReleasePseedLoaderFlagsFile(){
@@ -166,6 +252,12 @@ export let __inited__=(async ()=>{
         console.warn('No pxseedloader instance detected, create a new one.')
     }
 
+    try{
+        await updateLoaderDataFromBundle();
+    }catch(err){
+        console.error('update pxseedloader data from bundle failed.');
+        console.error(err);
+    }
 
     let rtbtunnel=async function(ws: WebSocketServerConnection){
         let rtbc:PxprpcRtbIo|null=null;
