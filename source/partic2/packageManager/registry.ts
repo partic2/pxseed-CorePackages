@@ -1,7 +1,7 @@
 
 import {PxseedConfig, PxseedStatus, cleanBuildStatus, getWWWLastBuildTime, processDirectory, sourceDir} from 'pxseedBuildScript/buildlib'
 import {defaultHttpClient, getWWWRoot, kvStore, lifecycle, path} from 'partic2/jsutils1/webutils'
-import {ArrayBufferConcat, ArrayWrap2, GenerateRandomString, GetCurrentTime, Task, assert, future, logger, requirejs, throwIfAbortError} from 'partic2/jsutils1/base'
+import {ArrayBufferConcat, ArrayWrap2, GenerateRandomString, GetCurrentTime, Task, assert, future, logger, requirejs, sleep, throwIfAbortError} from 'partic2/jsutils1/base'
 import { getNodeCompatApi, __internal__ as utilsi, withConsole } from 'pxseedBuildScript/util';
 import { defaultFileSystem, ensureDefaultFileSystem, getSimpleFileSysteNormalizedWWWRoot } from 'partic2/CodeRunner/JsEnviron';
 import { NotebookFileData, runNotebook } from 'partic2/JsNotebook/workerinit';
@@ -660,6 +660,13 @@ export async function getPackageListeners(eventType:'onServerStartup'|'onWebuiSt
 export async function blockHttpAccessToStaticFileInWWW(path2:string){
     await easyCallRemoteJsonFunction(await (await getPersistentRegistered(ServerHostRpcName))!.ensureConnected(),
         path.join(__name__,'..','onServerStartup'),'__blockHttpAccessToStaticFileInWWW',[path2]);
+}
+
+export async function serverHostWorker1Restart(){
+    easyCallRemoteJsonFunction(await (await getPersistentRegistered(ServerHostRpcName))!.ensureConnected(),
+        path.join(__name__,'..','onServerStartup'),'__serverHostRestartServerHostWorker1',[500]).catch(()=>{});
+    await sleep(100);
+    globalThis.close();
 }
 
 export async function sendOnStartupEventForAllPackages(){

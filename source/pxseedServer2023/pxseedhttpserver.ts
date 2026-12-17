@@ -30,11 +30,6 @@ export interface PxseedServer2023StartupConfig{
     //If key!==null. Client should provide url parameter 'key' to get authorization from websocket.
     //DON'T expose the config file to public, if pxprpc is accessible from public. 
     pxprpcKey?:string|null
-    deamonMode?:{
-        enabled:boolean,
-        subprocessConfig:PxseedServer2023StartupConfig[]
-    }
-    subprocessIndex?:number
     //Usually used for source map
     serveSourceDirectory?:boolean
 };
@@ -44,10 +39,6 @@ export let config:PxseedServer2023StartupConfig={
     listenOn:{host:'0.0.0.0',port:2081},
     initModule:[],
     pxprpcKey:null,
-    deamonMode:{
-        enabled:false,
-        subprocessConfig:[]
-    },
     serveSourceDirectory:false
 };
 
@@ -272,8 +263,10 @@ export let serverCommandRegistry:Record<string,(param:any)=>any>={
 }
 
 export function pxseedRunStartupModules(){
+    if(config.initModule==undefined || config.initModule.length==0){
+        config.initModule=['partic2/packageManager/onServerStartup'];
+    }
     Promise.allSettled(config.initModule!.map(mod=>import(mod)));
-    if(config.subprocessIndex==undefined)import('partic2/packageManager/onServerStartup');
 }
 
 export async function serverCommand(cmd:string,param:any){

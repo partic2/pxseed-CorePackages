@@ -2,7 +2,7 @@
 import * as React from 'preact'
 import { ReactRefEx, ReactRender, css} from 'partic2/pComponentUi/domui'
 import {bindToRemoteRpcTask, getPersistentRegistered, importRemoteModule,ServerHostWorker1RpcName} from 'partic2/pxprpcClient/registry'
-import { GetCurrentTime, LogHandlerArg0, Ref2, Task, assert, future, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
+import { GetCurrentTime, LogHandlerArg0, Ref2, Task, assert, future, requirejs, sleep, throwIfAbortError } from 'partic2/jsutils1/base'
 import { BuildUrlFromJsEntryModule, GetJsEntry, GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
 import {promptWithForm, SimpleReactForm1} from 'partic2/pComponentUi/input'
 import {alert, appendFloatWindow, confirm, prompt, css as windowCss, WindowComponent, removeFloatWindow, rootWindowGroup, ensureRootWindowContainer, language} from 'partic2/pComponentUi/window'   
@@ -35,7 +35,8 @@ let i18n={
     done:'done',
     cleanPackageInstallCache:'clean install cache',
     updatePackageIndex:'update package index',
-    installAndUseV2:'install and use v2'
+    installAndUseV2:'install and use v2',
+    restartServerWorker:'restart server worker'
 }
 
 if(language.get().split('-').includes('zh')){
@@ -53,6 +54,7 @@ if(language.get().split('-').includes('zh')){
     i18n.packageManager='包管理'
     i18n.done='完成'
     i18n.cleanPackageInstallCache='清除安装缓存'
+    i18n.restartServerWorker='重启服务端Worker'
     i18n.updatePackageIndex='更新包信息'
     i18n.installAndUseV2='安装并使用V2版'
 }
@@ -565,6 +567,17 @@ import2env('partic2/packageManager/registry');`,
             location.reload();
         }).run();
     }
+    async restartServerWorker(){
+        let resp=await confirm(i18n.restartServerWorker+'?');
+        if(resp=='cancel')return;
+        this.setState({statusText:'restarting server worker...Will reload after 500ms'});
+        let registry=await remoteModule.registry.get();
+        registry.serverHostWorker1Restart().catch(()=>{});
+        await sleep(500);
+        let {config}=await import('./webui')
+        config.warningBeforeUnload=false;
+        globalThis.location.reload();
+    }
     render(props?: Readonly<React.Attributes & { children?: React.ComponentChildren; ref?: React.Ref<any> | undefined }> | undefined, state?: Readonly<{}> | undefined, context?: any): React.ComponentChild {
         return [
             <div className={css.flexColumn}>
@@ -579,6 +592,7 @@ import2env('partic2/packageManager/registry');`,
                     <SimpleButton onClick={()=>this.cleanPackageInstallCache()} >{i18n.cleanPackageInstallCache}</SimpleButton>
                     <SimpleButton onClick={()=>this.updatePackageIndex()} >{i18n.updatePackageIndex}</SimpleButton>
                     <SimpleButton onClick={()=>this.openNotebook()} >notebook</SimpleButton>
+                    <SimpleButton onClick={()=>this.restartServerWorker()} >{i18n.restartServerWorker}</SimpleButton>
                     <SimpleButton onClick={()=>this.installAndUseV2()} >{i18n.installAndUseV2}</SimpleButton>
                     <div style={{display:'inline-block',color:'red'}}>{this.state.statusText}</div>
                 </div>

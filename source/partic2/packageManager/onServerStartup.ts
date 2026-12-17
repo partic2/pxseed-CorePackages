@@ -1,5 +1,5 @@
-import { easyCallRemoteJsonFunction, getAttachedRemoteRigstryFunction, getPersistentRegistered, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry';
-import { requirejs } from 'partic2/jsutils1/base';
+import { easyCallRemoteJsonFunction, getAttachedRemoteRigstryFunction, getPersistentRegistered, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry';
+import { assert, requirejs, sleep } from 'partic2/jsutils1/base';
 
 let __name__=requirejs.getLocalRequireModule(require);
 
@@ -34,9 +34,17 @@ export function __blockHttpAccessToStaticFileInWWW(path:string){
     t1[pathPart.at(-1)!]=1;
 }
 
+export async function __serverHostRestartServerHostWorker1(delayMs?:number){
+    await sleep(delayMs??200)
+    ServerHostWorker1Rpc.reset();
+    let client1=await getPersistentRegistered(ServerHostWorker1RpcName);
+    assert(client1!=undefined);
+    await client1.disconnect().catch(()=>{});
+    await easyCallRemoteJsonFunction(ServerHostWorker1Rpc,'partic2/packageManager/registry','sendOnStartupEventForAllPackages',[])
+}
+
 export let __inited__=(async ()=>{
     let {blockStaticFileAccessIf}=await import('pxseedServer2023/pxseedhttpserver')
     blockStaticFileAccessIf.set(__name__+'.fileBlocker',packageManagerFileBlocker)
-    let client1=await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected();
-    await easyCallRemoteJsonFunction(client1,'partic2/packageManager/registry','sendOnStartupEventForAllPackages',[])
+    await easyCallRemoteJsonFunction(ServerHostWorker1Rpc,'partic2/packageManager/registry','sendOnStartupEventForAllPackages',[])
 })();
