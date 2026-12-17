@@ -1,4 +1,4 @@
-import { GenerateRandomString, requirejs, throwIfAbortError } from "partic2/jsutils1/base";
+import { defaultLogHandler, GenerateRandomString, requirejs, TaskLocalLogHandler, throwIfAbortError } from "partic2/jsutils1/base";
 import { GetPersistentConfig, SavePersistentConfig } from "partic2/jsutils1/webutils";
 import { LocalRunCodeContext } from "./CodeContext";
 import { ensureJavascriptInspectorForCodeContextInstalled, inspectCodeContextVariable, RemoteCodeContextInspector, toSerializableObject } from "./Inspector";
@@ -94,6 +94,24 @@ export class SimpleCli{
                 await this.stderr.write(encode(err.stack));
             }
         }
+        await this.codeContext.runInContextTask(function*(){
+            TaskLocalLogHandler.set((arg0)=>{
+                switch(arg0.level){
+                    case 'debug':
+                        console.debug(arg0.label+':',...arg0.msg);
+                        break;
+                    case 'info':
+                        console.info(arg0.label+':',...arg0.msg);
+                        break;
+                    case 'warning':
+                        console.warn(arg0.label+':',...arg0.msg);
+                        break;
+                    case 'error':
+                        console.error(arg0.label+':',...arg0.msg);
+                        break;
+                }
+            });
+        },{fork:false}).catch((err)=>console.info('#3'+err.message));
     }
     async repl(){
         await this.__inited;

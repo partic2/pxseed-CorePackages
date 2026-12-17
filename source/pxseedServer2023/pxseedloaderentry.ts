@@ -167,7 +167,19 @@ export async function openWebviewForEntry(entryUrl:string){
             }
             openHttpUrl!.call(entryUrl,openFlag);
         }else{
-            await openUrlInBrowser(entryUrl,{appMode:true});
+            let flags=loaderInfo!.releasePseedLoaderFlagsFile;
+            if(flags['bundleElectron']==='true'){
+                try{
+                    let electronClient=await import('partic2/electron4pxseed/client');
+                    await electronClient.openElectron4PxseedWebview(entryUrl,{version:flags['electron4pxseedVersion']});
+                }catch(err){
+                    console.error('open electron4pxseed webview failed, fallback to system browser.');
+                    console.error(err);
+                    await openUrlInBrowser(entryUrl,{appMode:true});
+                }
+            }else{
+                await openUrlInBrowser(entryUrl,{appMode:true});
+            }
         }
     }catch(err){
         console.error(err);

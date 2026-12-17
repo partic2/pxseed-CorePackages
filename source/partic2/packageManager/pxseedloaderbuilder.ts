@@ -3,7 +3,7 @@
 
 import {buildTjs} from 'partic2/tjshelper/tjsbuilder'
 import { getWWWRoot } from 'partic2/jsutils1/webutils';
-import { assert, logger, requirejs } from 'partic2/jsutils1/base';
+import { assert, logger, requirejs, TaskLocalLogHandler } from 'partic2/jsutils1/base';
 import { utf8conv,setupAsyncHook } from 'partic2/CodeRunner/jsutils2';
 
 setupAsyncHook();
@@ -13,6 +13,29 @@ let __name__=requirejs.getLocalRequireModule(require);
 let log=logger.getLogger(__name__);
 
 let pathsep=getWWWRoot().includes('\\')?'\\':'/';
+
+function pathJoin(...parts:string[]){
+    let result:string[]=[];
+    let leadingSep='';
+    for(let part of parts){
+        if(part==null||part==='')continue;
+        let normalized=part.replace(/[\\\/]+/g,pathsep);
+        if(result.length===0&&normalized.startsWith(pathsep))leadingSep=pathsep;
+        for(let seg of normalized.split(pathsep)){
+            if(seg===''||seg==='.')continue;
+            if(seg==='..'){
+                if(result.length>0&&result[result.length-1]!=='..'&&!/^[a-zA-Z]:$/.test(result[result.length-1])){
+                    result.pop();
+                }else if(leadingSep===''){
+                    result.push(seg);
+                }
+            }else{
+                result.push(seg);
+            }
+        }
+    }
+    return leadingSep+result.join(pathsep);
+}
 
 function onlyJsCssBuildInfoFilesFilter(p:string){
     return p.endsWith('.js')||p.endsWith('.pxseed.status.json')||p.endsWith('.css')
@@ -61,6 +84,11 @@ export class PxseedLoaderBuilder{
     //Enable geckoview on android(enlarge the .apk size).
     androidEnableGeckoView=false;
     debugBuild=false;
+    // bundle electron4pxseed into release.
+    bundleElectron=false;
+    electron4pxseedVersion:string='1.0';
+    electron4pxseedDownloadBase:string|null=null;
+    extraPxseedBundle:Array<string[]>=[];
     async ensureTjsi(){
         if(this.tjsi==null)this.tjsi=await buildTjs();
         return this.tjsi;
@@ -184,6 +212,8 @@ export class PxseedLoaderBuilder{
         let flags=new Array<string>();
         flags.push(`buildTime=${new Date().getTime()}`);
         flags.push(`androidEnableGeckoView=${this.androidEnableGeckoView}`);
+        flags.push(`bundleElectron=${this.bundleElectron}`);
+        flags.push(`electron4pxseedVersion=${this.electron4pxseedVersion}`);
         await this.writeFile([this.pxseedLoaderSource,'commonj','src','main','assets','res','pxseedloader-flags.txt'].join(pathsep),utf8conv(flags.join('\n')));
         if(this.androidBuild)await this.buildAndroidRelease();
         await this.buildDesktopRelease();
@@ -281,6 +311,9 @@ export class PxseedLoaderBuilder{
         await this.preparePxseedJsCoreEnviron()
     }
     async preparePxseedJsCoreEnviron(){
+        await this.ensureTjsi()
+        await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed');
+        await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize');
         try{
             await this.copyFilesNewer(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize',this.pxseedLoaderSource+'/deps/txiki.js/src/js')
         }catch(err){}
@@ -294,6 +327,11 @@ export class PxseedLoaderBuilder{
                 let relpath=path.substring(sourcePath.length+1).replace(/\\/g,'/');
                 return !filter(relpath);
             })
+        }
+        for(let t1 of this.extraPxseedBundle){
+            let sourcePath=[pxseedRoot,...t1].join(pathsep);
+            let destPath=this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed/'+t1.join(pathsep);
+            await this.copyFilesNewer(destPath,sourcePath)
         }
     }
     async buildAndroidRelease(){
@@ -341,6 +379,161 @@ enableGeckoView=${this.androidEnableGeckoView}
         }
         await tjsi.copyFile(this.pxseedLoaderSource+`/android-project/build/outputs/apk/release/pxseedloader-universal-release.apk`,this.pxseedLoaderSource+`/launcher/build/pxseedloader-universal-release.apk`)
     }
+    async readProcessText(reader:any){
+        if(reader==null)return '';
+        let chunks:Uint8Array[]=[];
+        let total=0;
+        let buf=new Uint8Array(64*1024);
+        while(true){
+            let n=await reader.read(buf);
+            if(n==null||n<=0)break;
+            let chunk=buf.slice(0,n);
+            chunks.push(chunk);
+            total+=chunk.length;
+        }
+        let all=new Uint8Array(total);
+        let offset=0;
+        for(let chunk of chunks){
+            all.set(chunk,offset);
+            offset+=chunk.length;
+        }
+        return new TextDecoder().decode(all);
+    }
+    async runCommandCapture(cmd:string[]){
+        let tjsi=await this.ensureTjsi();
+        let proc=await tjsi.spawn(cmd,{stdout:'pipe',stderr:'pipe'});
+        let [stdout,stderr]=await Promise.all([this.readProcessText(proc.stdout),this.readProcessText(proc.stderr)]);
+        let status=await proc.wait();
+        return {exitStatus:status.exit_status,stdout,stderr};
+    }
+    async getTargetTripletFromCC(cc:string){
+        try{
+            let r=await this.runCommandCapture([cc,'-dumpmachine']);
+            let out=r.stdout.trim();
+            if(r.exitStatus===0 && out!=''){
+                return out;
+            }
+        }catch(err){}
+        try{
+            let r=await this.runCommandCapture([cc,'-v']);
+            let m=(r.stderr+'\n'+r.stdout).match(/Target:\s*([^\s]+)/i);
+            if(m!=null)return m[1];
+        }catch(err){}
+        return null;
+    }
+    parseElectronTargetFromTriplet(triplet:string){
+        let lower=triplet.toLowerCase();
+        let platform:string|null=null;
+        let arch:string|null=null;
+        if(/mingw|windows|win32|msvc/.test(lower)){
+            platform='windows';
+        }else if(/linux/.test(lower)){
+            platform='linux';
+        }
+        if(/(^|[-_])(aarch64|arm64)([-_]|$)/.test(lower)){
+            arch='arm64';
+        }else if(lower.includes('x86_64')||/(^|[-_])(amd64|x64)([-_]|$)/.test(lower)){
+            arch='x64';
+        }else if(/(^|[-_])(i[3-6]86|x86_32|ia32)([-_]|$)/.test(lower)){
+            arch='ia32';
+        }else if(/(^|[-_])(x86|mingw32)([-_]|$)/.test(lower)){
+            arch='ia32';
+        }
+        return {platform,arch};
+    }
+    async guessElectron4PxseedTarget(buildName:string,buildToolchain?:{CC?:string,CXX?:string}){
+        let tjsi=await this.ensureTjsi();
+        let lower=buildName.toLowerCase();
+        let platform:string|null=null;
+        let arch:string|null=null;
+        if(buildToolchain?.CC!=null && buildToolchain.CC!=''){
+            let triplet=await this.getTargetTripletFromCC(buildToolchain.CC);
+            if(triplet!=null){
+                let parsed=this.parseElectronTargetFromTriplet(triplet);
+                platform=parsed.platform;
+                arch=parsed.arch;
+                log.info(`detect electron4pxseed target from CC ${buildToolchain.CC}: ${triplet} -> ${platform??'?'}-${arch??'?'}`);
+            }
+        }
+        if(platform==null){
+            if(lower.includes('mingw')||lower.includes('win')){
+                platform='windows';
+            }else if(tjsi.system.platform==='windows'){
+                platform='windows';
+            }else{
+                platform='linux';
+            }
+        }
+        if(arch==null){
+            if(lower.includes('arm64')||lower.includes('aarch64')){
+                arch='arm64';
+            }else if(lower.includes('ia32')||lower.includes('x86_32')||lower.includes('win32')||lower.includes('i386')||lower.includes('i686')){
+                arch='ia32';
+            }else{
+                arch='x64';
+            }
+        }
+        return {platform,arch};
+    }
+    getElectron4PxseedPackageDir(){
+        let www=getWWWRoot();
+        return [www,'partic2','electron4pxseed'].join(pathsep);
+    }
+    async ensureElectron4PxseedInstalled(){
+        let registry=await import('partic2/packageManager/registry');
+        let config=await registry.getPxseedConfigForPackage('partic2/electron4pxseed');
+        if(config!=null)return;
+        log.info('electron4pxseed package not installed, installing...');
+        let tjsi=await this.ensureTjsi();
+        let localSource=pathJoin(getWWWRoot(),'..','source','partic2','electron4pxseed');
+        let hasLocalSource=false;
+        try{
+            await tjsi.stat([localSource,'pxseed.config.json'].join(pathsep));
+            hasLocalSource=true;
+        }catch(err){}
+        if(hasLocalSource){
+            await registry.installLocalPackage(localSource);
+        }else{
+            await registry.installPackage('partic2/electron4pxseed');
+        }
+        config=await registry.getPxseedConfigForPackage('partic2/electron4pxseed');
+        assert(config!=null,'electron4pxseed install failed.');
+    }
+    async bundleElectron4Pxseed(outdir:string,buildName:string,buildToolchain?:{CC?:string,CXX?:string}){
+        let tjsi=await this.ensureTjsi();
+        await this.ensureElectron4PxseedInstalled();
+        let {platform,arch}=await this.guessElectron4PxseedTarget(buildName,buildToolchain);
+        let version=this.electron4pxseedVersion;
+        let downloadBase=this.electron4pxseedDownloadBase??tjsi.env.PXSEED_ELECTRON4PXSEED_DOWNLOAD_BASE;
+        log.info(`fetch electron4pxseed ${version} (${platform}-${arch}) for release ${buildName}`);
+        let {fetchElectron4Pxseed}=await import('partic2/electron4pxseed/electron-fetch');
+        let install=await fetchElectron4Pxseed({
+            version,platform:platform as any,arch:arch as any,
+            downloadBase:(downloadBase!=null&&downloadBase!='')?downloadBase:undefined,
+            onProgress:(progress)=>{
+                if(progress.phase==='download'||progress.phase==='download tool'){
+                    let percent=progress.totalBytes>0?Math.round(progress.downloadedBytes*100/progress.totalBytes):0;
+                    if(percent%10===0)log.info(`electron4pxseed ${progress.phase}: ${percent}%`);
+                }else{
+                    log.info(`electron4pxseed ${progress.phase} ${progress.asset}`);
+                }
+            }
+        });
+        // Bundle the electron4pxseed package directory into the release (electron is stored under its default cache location data/electron/<version>).
+        // Do not bundle 7z archives; keep only extracted files and the 7z tool for later use.
+        let electronPkgDir=this.getElectron4PxseedPackageDir();
+        let destDir=[outdir,'res','pxseed','www','partic2','electron4pxseed'].join(pathsep);
+        await this.copyFilesNewer(destDir,electronPkgDir,(p)=>{
+            let lower=p.toLowerCase();
+            return lower.endsWith('.7z')||lower.endsWith('.part');
+        });
+        // electron-run runs in Electron's Node environment and needs pxseed noderun's node module resolver.
+        let resolverSrc=pathJoin(getWWWRoot(),'..','npmdeps','npmmoduleresolver.js');
+        let resolverDest=[outdir,'res','pxseed','npmdeps','npmmoduleresolver.js'].join(pathsep);
+        log.info(`copy npmmoduleresolver.js from ${resolverSrc} to ${resolverDest}`);
+        await this.copyFilesNewer(resolverDest,resolverSrc);
+        log.info(`electron4pxseed bundled to ${destDir}, electron at ${install.dir}`);
+    }
     async buildDesktopRelease(){
         let tjsi=await this.ensureTjsi();
         let pathssep=tjsi.system.platform==='windows'?';':':';
@@ -381,8 +574,13 @@ enableGeckoView=${this.androidEnableGeckoView}
                         await tjsi.copyFile(builddir+'/'+t1,outdir+'/'+filename);
                     }catch(err){};
                 }
+                await tjsi.remove(outdir+'/res').catch(()=>{});
                 await this.copyFilesNewer(outdir,this.pxseedLoaderSource+'/commonj/src/main/assets')
-                
+                if(this.bundleElectron){
+                    await this.bundleElectron4Pxseed(outdir,name,buildToolchain);
+                }
+            }catch(err:any){
+                log.error(`build failed for target ${name} message:${err.message} stack:${err.stack}`);
             }finally{
                 if(buildToolchain.APPENDENV!=undefined){
                     tjsi.env.PATH=savedenv.PATH;
