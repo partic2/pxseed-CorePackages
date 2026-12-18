@@ -2,11 +2,11 @@
 import { ExtendStreamReader, utf8conv } from "partic2/CodeRunner/jsutils2";
 import { buildTjs } from "partic2/tjshelper/tjsbuilder";
 import { TjsReaderDataSource, TjsWriterDataSink } from "partic2/tjshelper/tjsutil";
-import {assert, logger, mutex, requirejs} from "partic2/jsutils1/base";
+import {assert, logger, mutex, requirejs, sleep} from "partic2/jsutils1/base";
 import { future, Task } from "partic2/jsutils1/base";
 import { openConnectionFromUrl, listPersistentRegistered, RpcSerializeMagicMark } from "partic2/pxprpcClient/registry";
 import { TaskLocalEnv } from "partic2/CodeRunner/CodeContext";
-import {SimpleFileSystem, simpleFileSystemHelper, TjsSfs} from 'partic2/CodeRunner/JsEnviron'
+import {defaultFileSystem, ensureDefaultFileSystem, SimpleFileSystem, simpleFileSystemHelper, TjsSfs} from 'partic2/CodeRunner/JsEnviron'
 import { getNodeCompatApi } from "pxseedBuildScript/util";
 import { getWWWRoot } from "partic2/jsutils1/webutils";
 import { RpcExtendClient1 } from "pxprpc/extend";
@@ -159,15 +159,8 @@ export let files={
 	initmtx:new mutex(),
 	osPathSep:'/',
 	async init(){
-		await this.initmtx.exec(async ()=>{
-			if(this.tjs==null){
-				this.tjs=await buildTjs();
-				let fs=new TjsSfs();
-				fs.from(this.tjs);
-				await fs.ensureInited()
-				this.simple=fs;
-			}
-		})
+		await ensureDefaultFileSystem();
+		this.simple=defaultFileSystem!;
 	},
 	async whichExecutable(name:string):Promise<string|null>{
 		let tjsi=this.tjs!;
@@ -216,7 +209,7 @@ export let files={
 		if(opt.destFs==undefined)opt.destFs=this.simple!
 		await simpleFileSystemHelper.copyFile(opt.srcFs!,src,dest,opt.destFs!);
 	},
-	async copyFileTree(srcDir:string,destDir:string,opt?:{ignore?:(name:string,path:string)=>boolean,maxDepth?:number,confilctPolicy?:'overwrite'|'skip'|'most recent',srcFs?:SimpleFileSystem,destFs?:SimpleFileSystem}){
+	async copyDir(srcDir:string,destDir:string,opt?:{ignore?:(name:string,path:string)=>boolean,maxDepth?:number,confilctPolicy?:'overwrite'|'skip'|'most recent',srcFs?:SimpleFileSystem,destFs?:SimpleFileSystem}){
 		opt=opt??{};
 		if(opt.srcFs==undefined)opt.srcFs=this.simple!;
 		if(opt.destFs==undefined)opt.destFs=this.simple!;
@@ -230,7 +223,7 @@ export let files={
                 continue;
             }
             if(t1.type=='dir'){
-                await this.copyFileTree([srcDir,t1.name].join('/'),[destDir,t1.name].join('/'),{...opt,maxDepth:opt.maxDepth-1});
+                await this.copyDir([srcDir,t1.name].join('/'),[destDir,t1.name].join('/'),{...opt,maxDepth:opt.maxDepth-1});
             }else if(t1.type=='file'){
                 let destPath=[destDir,t1.name].join('/')
                 let srcPath=[srcDir,t1.name].join('/');
@@ -259,6 +252,19 @@ export let files={
                 }
             }
         }
+	},
+	async copyFileTree(srcFile:string,destFile:string,opt?:{ignore?:(name:string,path:string)=>boolean,maxDepth?:number,confilctPolicy?:'overwrite'|'skip'|'most recent',srcFs?:SimpleFileSystem,destFs?:SimpleFileSystem}){
+		opt=opt??{};
+		if(opt.srcFs==undefined)opt.srcFs=this.simple!;
+		if(opt.destFs==undefined)opt.destFs=this.simple!;
+		if(opt.ignore==undefined)opt.ignore=()=>false;
+		if(opt.maxDepth==undefined)opt.maxDepth=1000;
+		opt.confilctPolicy=opt.confilctPolicy??'overwrite';
+		if(await opt.srcFs!.filetype(srcFile)==='dir'){
+			await this.copyDir(srcFile,destFile,opt);
+		}else{
+			await this.copySingleFile(srcFile,destFile,opt);
+		}
 	},
 	async connectPxprpc(url:string):Promise<SimpleFileSystem>{
 		let conn=await openConnectionFromUrl(url);
@@ -301,7 +307,7 @@ export let files={
 
 requirejs.setAsynchronousInitializer(exports,async ()=>{
 	try{
-		await files.init()
+		await Promise.race([files.init(),sleep(100)]);
 	}catch(err){};
 })
 

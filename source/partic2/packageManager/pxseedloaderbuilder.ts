@@ -41,6 +41,54 @@ function onlyJsCssBuildInfoFilesFilter(p:string){
     return p.endsWith('.js')||p.endsWith('.pxseed.status.json')||p.endsWith('.css')
 }
 
+async function listDir(dir: string){
+    let tjsi = await buildTjs();
+    let children = new Array<{ path: string, name: string, type: 'dir' | 'file' }>();
+    let iter = await tjsi.readDir(dir);
+    try {
+        for (let ch = await iter.next(); !ch.done; ch = await iter.next()) {
+            children.push({ name: ch.value.name, path: pathJoin(dir, ch.value.name), type: ch.value.isDirectory ? 'dir' : 'file' });
+        }
+    } finally {
+        await iter.close();
+    }
+    return children;
+}
+    
+export async function platformNativePathCopyFilesNewer(dest: string, src: string, ignore?: (path: string) => boolean, maxDepth?: number) {
+    let tjsi = await buildTjs();
+    if (maxDepth == undefined) { maxDepth = 30; }
+    if (maxDepth == 0) { return; }
+    let statSrc = await tjsi.stat(src);
+    if (statSrc.isFile) {
+        if (ignore != undefined && ignore(src)) { return; }
+        let needCopy = false;
+        try {
+            let dfile = await tjsi.stat(dest);
+            let sfile2 = statSrc
+            if (dfile.mtim.getTime() < sfile2.mtim.getTime()) {
+                needCopy = true;
+            }
+        } catch (e) {
+            needCopy = true;
+        }
+        if (needCopy) {
+            try {
+                await tjsi.makeDir(pathJoin(dest,'..'), { recursive: true });
+                await tjsi.copyFile(src, dest);
+            } catch (err) {
+                log.warn(err);
+            }
+        }
+    } else if (statSrc.isDirectory) {
+        let children = await listDir(src);
+        for (let t1 of children) {
+            await platformNativePathCopyFilesNewer([dest, t1.name].join(pathsep), [src, t1.name].join(pathsep), ignore, maxDepth - 1);
+        }
+    }
+}
+
+export let platformNativePathJoin=pathJoin;
 
 let corePackOutputs=[
     {path:['www','index.html']},
@@ -122,54 +170,6 @@ export class PxseedLoaderBuilder{
         let runstat=await proc.wait();
         log.info('commmand done.')
         assert(runstat.exit_status==0,'process exit with code '+runstat.exit_status);
-    }
-    async listDir(dir:string){
-        let tjsi=await this.ensureTjsi();
-        let children=new Array<{path:string,name:string,type:'dir'|'file'}>();
-        let iter=await tjsi.readDir(dir);
-        try{
-            for(let ch=await iter.next();!ch.done;ch=await iter.next()){
-                children.push({name:ch.value.name,path:[dir,ch.value.name].join(pathsep),type:ch.value.isDirectory?'dir':'file'});
-            }
-        }finally{
-            await iter.close();
-        }
-        return children;
-    }
-    dirname(path:string){
-        return path.split(/[\\\/]/g).slice(0,-1).join(pathsep);
-    }
-    async copyFilesNewer(dest:string,src:string,ignore?:(path:string)=>boolean,maxDepth?:number){
-        let tjsi=await this.ensureTjsi();
-        if(maxDepth==undefined){maxDepth=30;}
-        if(maxDepth==0){return;}
-        let statSrc=await tjsi.stat(src);
-        if(statSrc.isFile){
-            if(ignore!=undefined && ignore(src)){return;}
-            let needCopy=false;
-            try{
-                let dfile=await tjsi.stat(dest);
-                let sfile2=statSrc
-                if(dfile.mtim.getTime()<sfile2.mtim.getTime()){
-                    needCopy=true;
-                }
-            }catch(e){
-                needCopy=true;
-            }
-            if(needCopy){
-                try{
-                    await tjsi.makeDir(this.dirname(dest),{recursive:true});
-                    await tjsi.copyFile(src,dest);
-                }catch(err){
-                    log.warn(err);
-                }
-            }
-        }else if(statSrc.isDirectory){
-            let children=await this.listDir(src);
-            for(let t1 of children){
-                await this.copyFilesNewer([dest,t1.name].join(pathsep),[src,t1.name].join(pathsep),ignore,maxDepth-1);
-            }
-        }
     }
     async writeFile(path:string,data:Uint8Array){
         let tjsi=await this.ensureTjsi();
@@ -281,7 +281,7 @@ export class PxseedLoaderBuilder{
         }
         if(this.androidBuild && this.AndroidNdk==null){
             let ndksDir=[this.AndroidHome,'ndk'].join(pathsep);
-            for(let t1 of await this.listDir(ndksDir)){
+            for(let t1 of await listDir(ndksDir)){
                 try{
                     await tjsi.stat([t1.path,'build','cmake','android.toolchain.cmake'].join(pathsep));
                     this.AndroidNdk=t1.path;
@@ -315,14 +315,14 @@ export class PxseedLoaderBuilder{
         await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed');
         await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize');
         try{
-            await this.copyFilesNewer(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize',this.pxseedLoaderSource+'/deps/txiki.js/src/js')
+            await platformNativePathCopyFilesNewer(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize',this.pxseedLoaderSource+'/deps/txiki.js/src/js')
         }catch(err){}
-        let pxseedRoot=this.dirname(getWWWRoot());
+        let pxseedRoot=pathJoin(getWWWRoot(),'..');
         for(let t1 of corePackOutputs){
             let sourcePath=[pxseedRoot,...t1.path].join(pathsep);
             let destPath=this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed/'+t1.path.join(pathsep);
             let filter=t1.filter;
-            await this.copyFilesNewer(destPath,sourcePath,(path)=>{
+            await platformNativePathCopyFilesNewer(destPath,sourcePath,(path)=>{
                 if(filter==undefined)return false;
                 let relpath=path.substring(sourcePath.length+1).replace(/\\/g,'/');
                 return !filter(relpath);
@@ -331,7 +331,7 @@ export class PxseedLoaderBuilder{
         for(let t1 of this.extraPxseedBundle){
             let sourcePath=[pxseedRoot,...t1].join(pathsep);
             let destPath=this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed/'+t1.join(pathsep);
-            await this.copyFilesNewer(destPath,sourcePath)
+            await platformNativePathCopyFilesNewer(destPath,sourcePath)
         }
     }
     async buildAndroidRelease(){
@@ -360,7 +360,7 @@ enableGeckoView=${this.androidEnableGeckoView}
             let jniDir=this.pxseedLoaderSource+'/android-project/src/main/jniLibs/'+currAbi;
             await tjsi.makeDir(jniDir,{recursive:true});
             let sodir=this.pxseedLoaderSource+'/launcher/build/android/'+currAbi+'/build-sdl'
-            for(let sofile of await this.listDir(sodir)){
+            for(let sofile of await listDir(sodir)){
                 if(sofile.name.endsWith('.so')){
                     try{
                         await tjsi.copyFile(sofile.path,jniDir+'/'+sofile.name);
@@ -475,10 +475,6 @@ enableGeckoView=${this.androidEnableGeckoView}
         }
         return {platform,arch};
     }
-    getElectron4PxseedPackageDir(){
-        let www=getWWWRoot();
-        return [www,'partic2','electron4pxseed'].join(pathsep);
-    }
     async ensureElectron4PxseedInstalled(){
         let registry=await import('partic2/packageManager/registry');
         let config=await registry.getPxseedConfigForPackage('partic2/electron4pxseed');
@@ -506,11 +502,15 @@ enableGeckoView=${this.androidEnableGeckoView}
         let version=this.electron4pxseedVersion;
         let downloadBase=this.electron4pxseedDownloadBase??tjsi.env.PXSEED_ELECTRON4PXSEED_DOWNLOAD_BASE;
         log.info(`fetch electron4pxseed ${version} (${platform}-${arch}) for release ${buildName}`);
-        let {fetchElectron4Pxseed}=await import('partic2/electron4pxseed/electron-fetch');
-        let install=await fetchElectron4Pxseed({
+        let fetchOpt={
             version,platform:platform as any,arch:arch as any,
             downloadBase:(downloadBase!=null&&downloadBase!='')?downloadBase:undefined,
-            onProgress:(progress)=>{
+            onProgress:(progress:{
+                phase:'download tool'|'download'|'verify'|'extract',
+                asset:string,
+                downloadedBytes:number,
+                totalBytes:number
+            })=>{
                 if(progress.phase==='download'||progress.phase==='download tool'){
                     let percent=progress.totalBytes>0?Math.round(progress.downloadedBytes*100/progress.totalBytes):0;
                     if(percent%10===0)log.info(`electron4pxseed ${progress.phase}: ${percent}%`);
@@ -518,20 +518,17 @@ enableGeckoView=${this.androidEnableGeckoView}
                     log.info(`electron4pxseed ${progress.phase} ${progress.asset}`);
                 }
             }
-        });
-        // Bundle the electron4pxseed package directory into the release (electron is stored under its default cache location data/electron/<version>).
-        // Do not bundle 7z archives; keep only extracted files and the 7z tool for later use.
-        let electronPkgDir=this.getElectron4PxseedPackageDir();
-        let destDir=[outdir,'res','pxseed','www','partic2','electron4pxseed'].join(pathsep);
-        await this.copyFilesNewer(destDir,electronPkgDir,(p)=>{
-            let lower=p.toLowerCase();
-            return lower.endsWith('.7z')||lower.endsWith('.part');
-        });
+        };
+        let {fetchElectron4Pxseed,bundleElectron4PxseedToWwwRoot}=await import('partic2/electron4pxseed/electron-fetch');
+        let install=await fetchElectron4Pxseed(fetchOpt);
+        let newWWWRoot=[outdir,'res','pxseed','www'].join(pathsep);
+        await bundleElectron4PxseedToWwwRoot(newWWWRoot,[{platform:platform as any,arch:arch as any}],fetchOpt);
         // electron-run runs in Electron's Node environment and needs pxseed noderun's node module resolver.
         let resolverSrc=pathJoin(getWWWRoot(),'..','npmdeps','npmmoduleresolver.js');
         let resolverDest=[outdir,'res','pxseed','npmdeps','npmmoduleresolver.js'].join(pathsep);
         log.info(`copy npmmoduleresolver.js from ${resolverSrc} to ${resolverDest}`);
-        await this.copyFilesNewer(resolverDest,resolverSrc);
+        await platformNativePathCopyFilesNewer(resolverDest,resolverSrc);
+        let destDir=[newWWWRoot,'partic2','electron4pxseed'].join(pathsep);
         log.info(`electron4pxseed bundled to ${destDir}, electron at ${install.dir}`);
     }
     async buildDesktopRelease(){
@@ -575,7 +572,7 @@ enableGeckoView=${this.androidEnableGeckoView}
                     }catch(err){};
                 }
                 await tjsi.remove(outdir+'/res').catch(()=>{});
-                await this.copyFilesNewer(outdir,this.pxseedLoaderSource+'/commonj/src/main/assets')
+                await platformNativePathCopyFilesNewer(outdir,this.pxseedLoaderSource+'/commonj/src/main/assets')
                 if(this.bundleElectron){
                     await this.bundleElectron4Pxseed(outdir,name,buildToolchain);
                 }

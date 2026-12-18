@@ -564,8 +564,10 @@ import2env('partic2/packageManager/registry');`,
             yield registry.installPackage('partic2/packageManager2');
             localLogBuffer.push({level:'info',label:__name__,msg:['installing packageManager2 done.']});
             yield setPackageManagerWebuiEntry({module:'partic2/packageManager2/webui',func:'main'});
-            location.reload();
         }).run();
+        let {config}=await import('./webui')
+        config.warningBeforeUnload=false;
+        globalThis.location.reload();
     }
     async restartServerWorker(){
         let resp=await confirm(i18n.restartServerWorker+'?');
@@ -677,7 +679,7 @@ export async function openPackageMainWindow(appInfo:{pkgName:string,beforeUnload
 
 export let config:{
     startupExecuteFunction?:Record<string,{once:boolean,module:string,functionName:string,arguments?:any[]}>,
-    mobileMode?:boolean
+    mobileMode?:boolean,
 }={}
 
 export let webuiStartupExecuteFunction={

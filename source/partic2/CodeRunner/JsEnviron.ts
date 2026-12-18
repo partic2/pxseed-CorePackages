@@ -65,9 +65,13 @@ export async function installRequireProvider(fs:SimpleFileSystem,rootPath?:strin
 }
 
 export function getSimpleFileSysteNormalizedWWWRoot(){
-    let wwwroot=getWWWRoot().replace(/\\/g,'/');
-    if(!wwwroot.startsWith('/')){
-        wwwroot='/'+wwwroot;
+    return getSimpleFileSysteNormalizedPath(getWWWRoot());
+}
+
+export function getSimpleFileSysteNormalizedPath(path:string){
+    let newpath=path.replace(/\\/g,'/');
+    if(!newpath.startsWith('/')){
+        newpath='/'+newpath;
     }
-    return wwwroot;
+    return newpath;
 }
