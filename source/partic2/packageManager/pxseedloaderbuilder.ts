@@ -137,6 +137,8 @@ export class PxseedLoaderBuilder{
     electron4pxseedVersion:string='1.0';
     electron4pxseedDownloadBase:string|null=null;
     extraPxseedBundle:Array<string[]>=[];
+    // Package names (e.g. "scope/pkg") to ensure installed and bundle their www output into the release.
+    extraBundlePackages:Array<string>=[];
     async ensureTjsi(){
         if(this.tjsi==null)this.tjsi=await buildTjs();
         return this.tjsi;
@@ -333,6 +335,18 @@ export class PxseedLoaderBuilder{
             let destPath=this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed/'+t1.join(pathsep);
             await platformNativePathCopyFilesNewer(destPath,sourcePath)
         }
+        for(let pkgName of this.extraBundlePackages){
+            await this.bundleExtraPackage(pkgName);
+        }
+    }
+    async bundleExtraPackage(pkgName:string){
+        let pkgParts=pkgName.split('/').filter(p=>p!=='');
+        assert(pkgParts.length>0&&pkgParts.every(p=>p!=='.'&&p!=='..'),'Invalid package name: '+pkgName);
+        await this.ensurePxseedPackageInstalled(pkgName);
+        let sourcePath=pathJoin(getWWWRoot(),...pkgParts);
+        let destPath=pathJoin(this.pxseedLoaderSource!,'commonj','src','main','assets','res','pxseed','www',...pkgParts);
+        log.info(`bundle extra package ${pkgName} from ${sourcePath} to ${destPath}`);
+        await platformNativePathCopyFilesNewer(destPath,sourcePath);
     }
     async buildAndroidRelease(){
         let tjsi=await this.ensureTjsi();
@@ -475,29 +489,30 @@ enableGeckoView=${this.androidEnableGeckoView}
         }
         return {platform,arch};
     }
-    async ensureElectron4PxseedInstalled(){
+    async ensurePxseedPackageInstalled(pkgName:string){
         let registry=await import('partic2/packageManager/registry');
-        let config=await registry.getPxseedConfigForPackage('partic2/electron4pxseed');
+        let config=await registry.getPxseedConfigForPackage(pkgName);
         if(config!=null)return;
-        log.info('electron4pxseed package not installed, installing...');
+        log.info(`${pkgName} package not installed, installing...`);
         let tjsi=await this.ensureTjsi();
-        let localSource=pathJoin(getWWWRoot(),'..','source','partic2','electron4pxseed');
+        let pkgParts=pkgName.split('/').filter(p=>p!=='');
+        let localSource=pathJoin(getWWWRoot(),'..','source',...pkgParts);
         let hasLocalSource=false;
         try{
-            await tjsi.stat([localSource,'pxseed.config.json'].join(pathsep));
+            await tjsi.stat(pathJoin(localSource,'pxseed.config.json'));
             hasLocalSource=true;
         }catch(err){}
         if(hasLocalSource){
             await registry.installLocalPackage(localSource);
         }else{
-            await registry.installPackage('partic2/electron4pxseed');
+            await registry.installPackage(pkgName);
         }
-        config=await registry.getPxseedConfigForPackage('partic2/electron4pxseed');
-        assert(config!=null,'electron4pxseed install failed.');
+        config=await registry.getPxseedConfigForPackage(pkgName);
+        assert(config!=null,`${pkgName} install failed.`);
     }
     async bundleElectron4Pxseed(outdir:string,buildName:string,buildToolchain?:{CC?:string,CXX?:string}){
         let tjsi=await this.ensureTjsi();
-        await this.ensureElectron4PxseedInstalled();
+        await this.ensurePxseedPackageInstalled('partic2/electron4pxseed');
         let {platform,arch}=await this.guessElectron4PxseedTarget(buildName,buildToolchain);
         let version=this.electron4pxseedVersion;
         let downloadBase=this.electron4pxseedDownloadBase??tjsi.env.PXSEED_ELECTRON4PXSEED_DOWNLOAD_BASE;
@@ -522,7 +537,7 @@ enableGeckoView=${this.androidEnableGeckoView}
         let {fetchElectron4Pxseed,bundleElectron4PxseedToWwwRoot}=await import('partic2/electron4pxseed/electron-fetch');
         let install=await fetchElectron4Pxseed(fetchOpt);
         let newWWWRoot=[outdir,'res','pxseed','www'].join(pathsep);
-        await bundleElectron4PxseedToWwwRoot(newWWWRoot,[{platform:platform as any,arch:arch as any}],fetchOpt);
+        await bundleElectron4PxseedToWwwRoot(newWWWRoot,[{platform:platform as any,arch:arch as any}]);
         // electron-run runs in Electron's Node environment and needs pxseed noderun's node module resolver.
         let resolverSrc=pathJoin(getWWWRoot(),'..','npmdeps','npmmoduleresolver.js');
         let resolverDest=[outdir,'res','pxseed','npmdeps','npmmoduleresolver.js'].join(pathsep);
