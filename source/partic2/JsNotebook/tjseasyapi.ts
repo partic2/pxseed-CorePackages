@@ -216,6 +216,8 @@ export let files={
 		if(opt.ignore==undefined)opt.ignore=()=>false;
 		if(opt.maxDepth==undefined)opt.maxDepth=1000;
 		opt.confilctPolicy=opt.confilctPolicy??'overwrite';
+		if(opt.maxDepth<=0)return;
+		if(opt.srcFs===opt.destFs && srcDir===destDir)return;
         await opt.destFs!.mkdir(destDir);
         let children=await opt.srcFs!.listdir(srcDir);
         for(let t1 of children){

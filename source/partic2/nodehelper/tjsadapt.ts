@@ -140,7 +140,7 @@ class FileHandle {
     * @param offset Length to truncate the file to.
     */
     async truncate(offset?: number): Promise<void>{
-        this.nodeFh.truncate(offset);
+        await this.nodeFh.truncate(offset);
     }
     
 }
@@ -179,7 +179,7 @@ async function stat(path: string): Promise<StatResult>{
     let statResult=await fs.stat(path);
     let r={
         dev:0,
-        mode:0o777,
+        mode:statResult.mode,
         nlink:0,
         uid:0,
         gid:0,
@@ -772,7 +772,7 @@ async function chdir(dir: string): Promise<void>{
 };
 
 async function chmod(path: string, mode: number): Promise<void>{
-    fs.chmod(path,mode)
+    await fs.chmod(path,mode)
 }
 
 

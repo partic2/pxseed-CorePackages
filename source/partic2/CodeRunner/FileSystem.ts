@@ -413,10 +413,14 @@ export class KVDbBasedFs implements SimpleFileSystem{
             }
             pos+=datas[blk].size;
         }
+        if(blk>=datas.length)return 0;
         let len=Math.min(datas[blk].size-(offset-pos),buf.byteLength);
         if(len<=0)return 0;
-        let bufsrc=await this.db!.getItem(datas[blk].key);
-        buf.set(new Uint8Array(bufsrc.buffer,offset-pos,len));
+        let bufsrc=await this.db!.getItem(datas[blk].key) as Uint8Array;
+        let start=offset-pos;
+        if(start>=bufsrc.byteLength)return 0;
+        len=Math.min(len,bufsrc.byteLength-start);
+        buf.set(new Uint8Array(bufsrc.buffer,bufsrc.byteOffset+start,len));
         return len;
     }
     async write(path: string, offset: number, buf: Uint8Array): Promise<number> {
@@ -532,19 +536,36 @@ export class KVDbBasedFs implements SimpleFileSystem{
                 let newBlk={key:GenerateRandomString(),size:newSize-lookupResult.entry.size!}
                 await this.db!.setItem(newBlk.key,new Uint8Array(newBlk.size));
                 datas.push(newBlk);
+                lookupResult.entry.dataKey=datas;
             }else if(lookupResult.entry.size!>newSize){
                 let pos=0;
-                let t1=-1;
+                let t1=0;
                 for(t1=0;t1<datas.length;t1++){
-                    if(pos+datas[t1].size>newSize){
+                    if(pos+datas[t1].size>=newSize){
                         break;
                     }
+                    pos+=datas[t1].size;
                 }
-                let data1=await this.db!.getItem(datas[t1].key) as Uint8Array;
-                await this.db!.setItem(datas[t1].key,data1.slice(0,newSize-pos));
-                lookupResult.entry.dataKey=datas.slice(0,t1);
+                if(t1<datas.length){
+                    let keep=newSize-pos;
+                    if(keep>0){
+                        let data1=await this.db!.getItem(datas[t1].key) as Uint8Array;
+                        await this.db!.setItem(datas[t1].key,data1.slice(0,keep));
+                        datas[t1].size=keep;
+                        lookupResult.entry.dataKey=datas.slice(0,t1+1);
+                    }else{
+                        await this.db!.delete(datas[t1].key);
+                        lookupResult.entry.dataKey=datas.slice(0,t1);
+                    }
+                    for(let t2=t1+1;t2<datas.length;t2++){
+                        await this.db!.delete(datas[t2].key);
+                    }
+                }else{
+                    lookupResult.entry.dataKey=datas;
+                }
             }
             lookupResult.entry.size=newSize;
+            await this.saveChange();
         }catch(e){
             this.throwIfNotInternalError(e);
         }
@@ -640,12 +661,27 @@ function getFileSystemReadableStream(fs:SimpleFileSystem,path:string,initialSeek
 }
 class SimpleFileSystemDataSink implements UnderlyingSink<Uint8Array>{
     public writePos=0;
+    protected wrote=false;
     constructor(public fs:SimpleFileSystem,public path:string){}
     inited:Promise<void>|null=null;
     async write(chunk: Uint8Array, controller: WritableStreamDefaultController): Promise<void>{
         await this.inited;
-        let writeCount=await this.fs.write(this.path,this.writePos,chunk);
-        this.writePos+=writeCount
+        let offset=0;
+        while(offset<chunk.byteLength){
+            let writeCount=await this.fs.write(this.path,this.writePos,chunk.subarray(offset));
+            if(!(writeCount>0)){
+                throw new Error('write failed: '+this.path);
+            }
+            this.writePos+=writeCount;
+            offset+=writeCount;
+            this.wrote=true;
+        }
+    }
+    async close(){
+        await this.inited;
+        if(!this.wrote && await this.fs.filetype(this.path)!=='file'){
+            await this.fs.writeAll(this.path,new Uint8Array(0));
+        }
     }
 }
 function getFileSystemWritableStream(fs:SimpleFileSystem,path:string,initialSeek?:number|'end'){
@@ -665,12 +701,15 @@ export let simpleFileSystemHelper={
     getFileSystemReadableStream,getFileSystemWritableStream,
     copyFile:async function (srcFs:SimpleFileSystem,src:string,dest:string,destFs?:SimpleFileSystem){
         destFs=destFs??srcFs;
+        if(srcFs===destFs && src===dest){
+            return;
+        }
+        if(await destFs.filetype(dest)=='file'){
+            await destFs.truncate(dest,0)
+        }
         let r=this.getFileSystemReadableStream(srcFs,src);
         let w=this.getFileSystemWritableStream(destFs,dest);
         try{
-            if(await destFs.filetype(dest)=='file'){
-                await destFs.truncate(dest,0)
-            }
             await r.pipeTo(w);
         }catch(err){
             w.close().catch(()=>{});
