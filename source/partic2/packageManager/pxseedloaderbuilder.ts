@@ -127,6 +127,8 @@ export class PxseedLoaderBuilder{
     depsSourceDirs:string|null=null;
     androidAbi=['arm64-v8a','armeabi-v7a']
     skipDepsCheck=false;
+    //Clean the resource directory before build. The redundant files leaved by previous build will be deleted.
+    cleanRessourceBeforeBuild=false;
     //Extend library.
     androidNoExtend=false;
     //Enable geckoview on android(enlarge the .apk size).
@@ -314,8 +316,10 @@ export class PxseedLoaderBuilder{
     }
     async preparePxseedJsCoreEnviron(){
         await this.ensureTjsi()
-        await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed');
-        await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize');
+        if(this.cleanRessourceBeforeBuild){
+            await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed');
+            await this.tjsi!.remove(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize');
+        }
         try{
             await platformNativePathCopyFilesNewer(this.pxseedLoaderSource+'/commonj/src/main/assets/res/tjs-initialize',this.pxseedLoaderSource+'/deps/txiki.js/src/js')
         }catch(err){}
@@ -586,7 +590,9 @@ enableGeckoView=${this.androidEnableGeckoView}
                         await tjsi.copyFile(builddir+'/'+t1,outdir+'/'+filename);
                     }catch(err){};
                 }
-                await tjsi.remove(outdir+'/res').catch(()=>{});
+                if(this.cleanRessourceBeforeBuild){
+                    await tjsi.remove(outdir+'/res').catch(()=>{});
+                }
                 await platformNativePathCopyFilesNewer(outdir,this.pxseedLoaderSource+'/commonj/src/main/assets')
                 if(this.bundleElectron){
                     await this.bundleElectron4Pxseed(outdir,name,buildToolchain);

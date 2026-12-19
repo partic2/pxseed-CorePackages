@@ -8,7 +8,7 @@ import {inited as jseiorpcserverinited} from 'partic2/tjshelper/jseiorpcserver'
 import { HttpServer, SimpleFileServer, SimpleHttpServerRouter, WebSocketServerConnection } from 'partic2/tjshelper/httpprot'
 import { buildTjs } from 'partic2/tjshelper/tjsbuilder';
 import { DirAsRootFS, TjsSfs } from 'partic2/CodeRunner/JsEnviron';
-import { GetUrlQueryVariable2, getWWWRoot, path } from 'partic2/jsutils1/webutils';
+import { GetPersistentConfig, GetUrlQueryVariable2, getWWWRoot, path } from 'partic2/jsutils1/webutils';
 import {Invoker as rtbridgeInvoker} from 'partic2/pxprpcBinding/pxprpc_rtbridge'
 import * as pxseedhttpserver from './pxseedhttpserver';
 import { WebSocketIo } from 'pxprpc/backend';
@@ -156,7 +156,18 @@ export async function getReleasePseedLoaderFlagsFile(){
     return '';
 }
 
-export async function openWebviewForEntry(entryUrl:string){
+export interface PxseedLoaderEntryConfig{
+    openWebviewForEntryHandler?:{
+        module:string,
+        func:string
+    },
+    startupScript?:Array<{
+        module:string,
+        func:string
+    }>
+}
+
+export async function defaultOpenWebviewForEntry(entryUrl:string){
     try{
         let loaderInfo=await getLoaderInfo();
         if(loaderInfo!.hostFlags.includes(' __ANDROID__ ')){
@@ -183,6 +194,20 @@ export async function openWebviewForEntry(entryUrl:string){
         }
     }catch(err){
         console.error(err);
+    }
+}
+
+async function openWebviewForEntry(entryUrl:string){
+    let config=await GetPersistentConfig(__name__) as PxseedLoaderEntryConfig;
+    if(config.openWebviewForEntryHandler!=undefined){
+        try{
+            await (await import(config.openWebviewForEntryHandler.module))[config.openWebviewForEntryHandler.func](entryUrl);
+        }catch(err){
+            console.error(err);
+            await defaultOpenWebviewForEntry(entryUrl);
+        }
+    }else{
+        await defaultOpenWebviewForEntry(entryUrl);
     }
 }
 
@@ -217,6 +242,7 @@ async function startListening(){
 }
 
 export let __inited__=(async ()=>{
+    //preinit
     await tjsenvinited;
         
     assert(globalThis.__pxprpc4tjs__!=undefined);;
@@ -237,6 +263,16 @@ export let __inited__=(async ()=>{
     if(pxseedhttpserver.config.pxseedBase!=undefined){
         pxseedBase=pxseedhttpserver.config.pxseedBase
     }
+
+    //load startup script
+    let config=await GetPersistentConfig(__name__) as PxseedLoaderEntryConfig;
+    if(config.startupScript!=undefined){
+        for(let script of config.startupScript){
+            await (await import(script.module))[script.func]();
+        }
+    }
+
+    //init
     try{
         let tjsState=JSON.parse(new TextDecoder().decode(await tjs.readFile(path.join(wwwroot,__name__,'..','state','pxseedloader.json')))) as pxseedhttpserver.PxseedServer2023StartupConfig;
         console.warn('pxseedloader state detecting...');
