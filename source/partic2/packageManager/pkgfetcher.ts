@@ -76,17 +76,42 @@ export let defaultGitClient=new Singleton(async ()=>{
     return {fs:{promises:fs},http:{request}}
 })
 
+function isShallowUnsupportedError(err:any){
+    if(err==null){
+        return false;
+    }
+    if(err.code==='RemoteCapabilityError' && err.data?.capability==='shallow'){
+        return true;
+    }
+    //Some servers advertise the shallow capability but reject the request at runtime.
+    return /shallow/i.test(String(err.message??err));
+}
+
 async function fetchGitPackageFromUrl(url:string,fetchDir?:string){
     const {fs,path,wwwroot}=await getNodeCompatApi();
     let {clone}=await import('./prebuilt/isomorphic-git');
     let tempdir=fetchDir??path.join(wwwroot,...__name__.split('/'),'..','__temp',GenerateRandomString());
-    try{
-        await fs.access(tempdir);
-        await fs.rm(tempdir,{recursive:true});
-    }catch(e){
+    let prepareDir=async ()=>{
+        try{
+            await fs.access(tempdir);
+            await fs.rm(tempdir,{recursive:true});
+        }catch(e){
+        };
+        await fs.mkdir(tempdir,{recursive:true});
     };
-    await fs.mkdir(tempdir,{recursive:true});
-    await clone({...await defaultGitClient.get(),dir:tempdir,url,depth:1});
+    await prepareDir();
+    let gitClient=await defaultGitClient.get();
+    try{
+        await clone({...gitClient,dir:tempdir,url,depth:1});
+    }catch(err:any){
+        //Fall back to a full clone for repositories that do not support shallow clone.
+        if(!isShallowUnsupportedError(err)){
+            throw err;
+        }
+        log.info(`shallow clone ${url} failed, retry with full clone. \n ${err}`);
+        await prepareDir();
+        await clone({...gitClient,dir:tempdir,url});
+    }
     return tempdir
 }
 
