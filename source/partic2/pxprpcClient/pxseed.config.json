@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/pxprpcClient"
+  "name": "partic2/pxprpcClient",
+  "description": "Browser and worker client-side pxprpc integration providing RPC worker management, remote module import proxies, IO over pxprpc pipes, client registry and persistent connection lookup, and a registry UI."
 }

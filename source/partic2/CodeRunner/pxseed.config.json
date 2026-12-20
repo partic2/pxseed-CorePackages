@@ -18,5 +18,6 @@
       "data"
     ]
   },
-  "name": "partic2/CodeRunner"
+  "name": "partic2/CodeRunner",
+  "description": "Browser and node code execution framework providing runnable code contexts, notebook code cells, object inspection and completion, SimpleFileSystem abstractions, console capture, and build-time JS source hooks."
 }

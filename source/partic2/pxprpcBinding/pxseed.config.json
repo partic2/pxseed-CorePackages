@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/pxprpcBinding"
+  "name": "partic2/pxprpcBinding",
+  "description": "Generated pxprpc bindings for runtime bridges and JSE helpers (JseIo, libuv, rtbridge), with an RPC connector registry and helper utilities for connecting to native runtimes."
 }

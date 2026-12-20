@@ -16,6 +16,7 @@
     ]
   },
   "name": "partic2/JsNotebook",
+  "description": "JavaScript notebook environment with notebook viewer and cells, worker-side execution and module loading, file browser/viewer, workspace management, Prism highlighting, and tjs process helpers.",
   "extra":{
     "partic2/packageManager/registry":{
       "webui":{

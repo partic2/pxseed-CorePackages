@@ -18,5 +18,6 @@
       "data"
     ]
   },
-  "name": "partic2/pxseedMedia1"
+  "name": "partic2/pxseedMedia1",
+  "description": "Shared media asset package bundling Feather SVG icons and a helper to resolve icon URLs through pxseed's resource manager."
 }

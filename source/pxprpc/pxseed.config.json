@@ -4,5 +4,6 @@
       "name": "typescript"
     }
   ],
-  "name": "pxprpc"
+  "name": "pxprpc",
+  "description": "Core pxprpc RPC protocol implementation in TypeScript, including serialization, client/server session handling, WebSocket and message-passing transports, and typed extend clients/servers."
 }

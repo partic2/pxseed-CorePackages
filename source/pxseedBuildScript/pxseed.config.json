@@ -5,5 +5,6 @@
         "transpileOnly":true
       }
     ],
-    "name": "pxseedBuildScript"
+    "name": "pxseedBuildScript",
+    "description": "pxseed build system providing recursive pxseed.config.json discovery, loader pipeline (typescript, copyFiles, ensure, subpackage), incremental build status tracking, glob utilities, and package cleaning."
   }

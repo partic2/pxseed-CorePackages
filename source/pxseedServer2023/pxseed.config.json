@@ -13,6 +13,7 @@
     ]
   },
   "name": "pxseedServer2023",
+  "description": "pxseed development server providing HTTP/WebSocket and worker host runtime, pxprpc connection setup, HTTP request forwarding, startup configuration, launcher URL and web entry helpers, and a server administration WebUI.",
   "extra":{
     "partic2/packageManager/registry":{
       "webui":{

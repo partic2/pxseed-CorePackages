@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/nodehelper"
+  "name": "partic2/nodehelper",
+  "description": "Node.js environment support for pxseed providing filesystem-backed kvdb, node stream and TLS adapters, HTTP client implementation, node worker message ports, and txiki.js environment adaptation."
 }

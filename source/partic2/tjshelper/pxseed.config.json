@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/tjshelper"
+  "name": "partic2/tjshelper",
+  "description": "txiki.js helper layer providing tjs runtime builders, HTTP/WebSocket server and client library, TLS stream adapters, pxprpc transport over tjs streams, runtime bridge bindings, and environment initialization."
 }

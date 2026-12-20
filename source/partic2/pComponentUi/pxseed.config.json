@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/pComponentUi"
+  "name": "partic2/pComponentUi",
+  "description": "Preact-based UI component library providing window and workspace management, floating layers, DOM helpers, form inputs, text editors, dialogs, drag controllers, and cookie utilities."
 }

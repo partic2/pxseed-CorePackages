@@ -18,5 +18,6 @@
       "data"
     ]
   },
-  "name": "partic2/packageManager"
+  "name": "partic2/packageManager",
+  "description": "Legacy package management backend for pxseed providing package registry, installation/upgrade/uninstall, git fetching, build orchestration, hot module reload, file watching, and package WebUI launching."
 }

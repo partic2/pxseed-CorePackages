@@ -12,5 +12,6 @@
       "data"
     ]
   },
-  "name": "partic2/jsutils1"
+  "name": "partic2/jsutils1",
+  "description": "Shared JavaScript utilities for browser and node, including AMD loader helpers, task/future/mutex abstractions, base64/date/assert helpers, HTTP client, key-value storage, persistent config, and worker/service-worker support."
 }
