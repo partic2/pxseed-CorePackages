@@ -36,7 +36,8 @@ let i18n={
     cleanPackageInstallCache:'clean install cache',
     updatePackageIndex:'update package index',
     installAndUseV2:'install and use v2',
-    restartServerWorker:'restart server worker'
+    restartServerWorker:'restart server worker',
+    setPackageManagerWebuiEntry:'set package manager webui entry',
 }
 
 if(language.get().split('-').includes('zh')){
@@ -57,6 +58,7 @@ if(language.get().split('-').includes('zh')){
     i18n.restartServerWorker='重启服务端Worker'
     i18n.updatePackageIndex='更新包信息'
     i18n.installAndUseV2='安装并使用V2版'
+    i18n.setPackageManagerWebuiEntry='设置WebUI入口'
 }
 
 let remoteModule={
@@ -561,7 +563,10 @@ import2env('partic2/packageManager/registry');`,
         await Task.fork(function *(){
             bindToRemoteRpcTask();
             yield jsutils2.setTaskLocalLogBuffer(logBuffer)
-            yield registry.installPackage('partic2/packageManager2');
+            let config=yield* Task.yieldWrap(registry.getPxseedConfigForPackage('partic2/packageManager2'));
+            if(config==null){
+                yield registry.installPackage('partic2/packageManager2');
+            }
             localLogBuffer.push({level:'info',label:__name__,msg:['installing packageManager2 done.']});
             yield setPackageManagerWebuiEntry({module:'partic2/packageManager2/webui',func:'main'});
         }).run();
@@ -580,6 +585,16 @@ import2env('partic2/packageManager/registry');`,
         config.warningBeforeUnload=false;
         globalThis.location.reload();
     }
+    async setPackageManagerWebuiEntry(){
+        let result=await promptWithForm(<SimpleReactForm1>{(form1)=>{
+            return <div>
+                module:<PlainTextEditorInput ref={form1.getRefForInput('module')} divStyle={{border:'solid black 1px',minHeight:'100px'}}/>
+                func:<PlainTextEditorInput ref={form1.getRefForInput('func')} divStyle={{border:'solid black 1px'}}/>
+            </div>
+        }}</SimpleReactForm1>,{title:'WebUI Entry'})
+        if(result==null)return;
+        setPackageManagerWebuiEntry(result);
+    }
     render(props?: Readonly<React.Attributes & { children?: React.ComponentChildren; ref?: React.Ref<any> | undefined }> | undefined, state?: Readonly<{}> | undefined, context?: any): React.ComponentChild {
         return [
             <div className={css.flexColumn}>
@@ -596,6 +611,7 @@ import2env('partic2/packageManager/registry');`,
                     <SimpleButton onClick={()=>this.openNotebook()} >notebook</SimpleButton>
                     <SimpleButton onClick={()=>this.restartServerWorker()} >{i18n.restartServerWorker}</SimpleButton>
                     <SimpleButton onClick={()=>this.installAndUseV2()} >{i18n.installAndUseV2}</SimpleButton>
+                    <SimpleButton onClick={()=>this.setPackageManagerWebuiEntry()} >{i18n.setPackageManagerWebuiEntry}</SimpleButton>
                     <div style={{display:'inline-block',color:'red'}}>{this.state.statusText}</div>
                 </div>
                 <div style={{flexGrow:1}}>{
