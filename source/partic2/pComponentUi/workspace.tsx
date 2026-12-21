@@ -77,7 +77,7 @@ export class DefaultWorkspaceWindowComponent<Props={}> extends DefaultWindowComp
     async setMaximized(maximized:boolean){
         if(maximized){
             this.beforeMaximizeSize={...this.currentLayout};
-            let containerDiv=await this.rref.container.waitValid();
+            let containerDiv=await this.reactContainer.waitValid();
             this.layout({left:0,top:0,
                 width:(containerDiv.offsetParent as HTMLElement).offsetWidth,
                 height:(containerDiv.offsetParent as HTMLElement).offsetHeight});
@@ -111,8 +111,8 @@ export let WorkspaceWindowUtils={
         if(windowGroup!=undefined){
             for(let t1=0;t1<40;t1++){
                 let wndSize=windowGroup.getSize();
-                let width=windowComponent.rref.container.current?.offsetWidth??0;
-                let height=windowComponent.rref.container.current?.offsetHeight??0;
+                let width=windowComponent.reactContainer.current?.offsetWidth??0;
+                let height=windowComponent.reactContainer.current?.offsetHeight??0;
                 if(width>wndSize.width-5)width=wndSize.width-5;
                 if(height>wndSize.height-5)height=wndSize.height-5;
                 let left=(wndSize.width-width)>>1;
@@ -376,7 +376,7 @@ export let defaultDialogBoxImplemention={
         await this.ensureDialogContainerWindowWindow();
         let result=new future<'ok'|'closed'>();
         let newWnd=await openNewWindow(<div className={css.dialogBoxContainer}
-        style={{width:'100%',height:'100%',minWidth:Math.min((rootWindowGroup.current?.container.current?.offsetWidth)??0-10,300),whiteSpace:'pre-wrap'}}>
+        style={{width:'100%',height:'100%',minWidth:Math.min((rootWindowGroup.current?.reactContainer.current?.offsetWidth)??0-10,300),whiteSpace:'pre-wrap'}}>
             {message}
             <div className={[baseCss.flexRow].join(' ')}>
                 <input type='button' style={{flexGrow:'1'}} onClick={()=>result.setResult('ok')} value={i18n.ok}/>
@@ -394,7 +394,7 @@ export let defaultDialogBoxImplemention={
         await this.ensureDialogContainerWindowWindow();
         let result=new future<'ok'|'cancel'|'closed'>();
         let newWnd=await openNewWindow(<div className={css.dialogBoxContainer}
-        style={{width:'100%',height:'100%',minWidth:Math.min((rootWindowGroup.current?.container.current?.offsetWidth)??0-10,300),whiteSpace:'pre-wrap'}}>
+        style={{width:'100%',height:'100%',minWidth:Math.min((rootWindowGroup.current?.reactContainer.current?.offsetWidth)??0-10,300),whiteSpace:'pre-wrap'}}>
                 {message}
                 <div className={[baseCss.flexRow].join()}>
                     <input type='button' style={{flexGrow:'1'}} onClick={()=>result.setResult('ok')} value={i18n.ok}/>

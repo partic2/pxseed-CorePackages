@@ -17,7 +17,6 @@ export interface WindowComponentProps{
     borderless?:boolean
     disableUserInputActivate?:boolean
     keepTop?:boolean
-    onComponentDidUpdate?:()=>void
 }
 
 
@@ -51,26 +50,23 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
     borderless?:boolean
     disableUserInputActivate?:boolean
     keepTop?:boolean
-    onComponentDidUpdate?:()=>void
 
     activateTime:number=0;
     currentLayout:{left:number,top:number,width?:number,height?:number}={left:0,top:0}
     errorOccured:Error|null=null
     children:React.ComponentChildren|null=null;
-    rref={
-        container:new ReactRefEx<HTMLDivElement>(),
-        contentDiv:new ReactRefEx<HTMLDivElement>()
-    }
+    reactContainer=new ReactRefEx<HTMLDivElement>();
+    reactContentDiv=new ReactRefEx<HTMLDivElement>();
     resizeEvent=JsxClassComponent.defineEventSlot<void>();
     moveEvent=JsxClassComponent.defineEventSlot<void>();
     __resizeObserver=new ResizeObserver(()=>this.resizeEvent.dispatch());
-    componentDidMount(): void {
-        if(this.rref.container.current!=undefined){
-            this.__resizeObserver.observe(this.rref.container.current);
-        }
-    }
-    componentWillUnmount(): void {
-        this.__resizeObserver.disconnect();
+    protected override async _initialize(): Promise<void> {
+        this.reactComponentLifecycleEvent.componentDidMount.setListener(__name__+'.DefaultWindowComponent',async (e)=>{
+            this.__resizeObserver.observe(await this.reactContainer.waitValid());
+        })
+        this.reactComponentLifecycleEvent.componentWillUnmount.setListener(__name__+'.DefaultWindowComponent',async (e)=>{
+            this.__resizeObserver.disconnect();
+        })
     }
     renderIcon(url:string|null,onClick:()=>void){
         if(url==null){
@@ -168,7 +164,7 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
     }
     renderContent(){
         return <div 
-            className={[this.borderless?css.borderlessWindowContentDiv:css.defaultContentDiv].join(' ')} ref={this.rref.contentDiv}>
+            className={[this.borderless?css.borderlessWindowContentDiv:css.defaultContentDiv].join(' ')} ref={this.reactContentDiv}>
                 {this.errorOccured==null?this.children:<pre style={{backgroundColor:'white',color:'black'}}>
                     {this.errorOccured.message}
                     {this.errorOccured.stack}
@@ -199,8 +195,8 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
         let stableCount=0;
         for(let t1=0;t1<40&&this.sizeMeasuring.get();t1++){
             await sleep(25);
-            let newWidth=this.rref.container.current?.offsetWidth??0;
-            let newHeight=this.rref.container.current?.offsetHeight??0;
+            let newWidth=this.reactContainer.current?.offsetWidth??0;
+            let newHeight=this.reactContainer.current?.offsetHeight??0;
             if(width!=newWidth || height!=newHeight){
                 width=newWidth;
                 height=newHeight;
@@ -211,7 +207,7 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
             if(stableCount>=8)break;
         }
         let windowGroup=this.getAncestorJsxClassComponents({clazz:WindowGroup,count:1}).at(0);
-        if(this.sizeMeasuring.get() && this.rref.container.current!=null && windowGroup!=undefined && (this.currentLayout.width==undefined || this.currentLayout.height==undefined)){
+        if(this.sizeMeasuring.get() && this.reactContainer.current!=null && windowGroup!=undefined && (this.currentLayout.width==undefined || this.currentLayout.height==undefined)){
             let layout={...this.currentLayout,width:width+1,height:height+1};
             this.layout(layout);
         }
@@ -241,7 +237,7 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
             }
             return <div className={[cssBase.flexColumn,css.defaultWindowDiv].join(' ')} 
                 style={windowDivStyle}
-                ref={this.rref.container}
+                ref={this.reactContainer}
                 onPointerDown={()=>{
                     if(this.activateTime>=0 && !this.disableUserInputActivate)
                         this.activate()
@@ -255,9 +251,6 @@ export class DefaultWindowComponent<Props=WindowComponentProps> extends JsxClass
         }catch(err:any){
             return <div>{err.message+err.stack}</div>
         }
-    }
-    componentDidUpdate(): void {
-        this.onComponentDidUpdate?.();
     }
     jsx(): React.ComponentChild {
         return <FloatLayerComponent activateTime={this.activateTime}>
@@ -274,18 +267,20 @@ export function setDefaultWindowComponentImplemention(impl:typeof DefaultWindowC
 }
 
 export class WindowGroup<Props={}> extends JsxClassComponent<Props&{divStyle?:React.CSSProperties}>{
-    container=new ReactRefEx<HTMLDivElement>();
+    reactContainer=new ReactRefEx<HTMLDivElement>();
     floatWindowVNodes=new Array<React.VNode>();
     resizeEvent=JsxClassComponent.defineEventSlot<void>();
     resizeObserver=new ResizeObserver((ent)=>{this.resizeEvent.dispatch()})
-    async componentDidMount() {
-        this.resizeObserver.observe(await this.container.waitValid());
-    }
-    async componentWillUnmount() {
-        this.resizeObserver.disconnect();
+    protected override async _initialize(): Promise<void> {
+        this.reactComponentLifecycleEvent.componentDidMount.setListener(__name__+'.DefaultWindowComponent',async (e)=>{
+            this.resizeObserver.observe(await this.reactContainer.waitValid());
+        })
+        this.reactComponentLifecycleEvent.componentWillUnmount.setListener(__name__+'.DefaultWindowComponent',async (e)=>{
+            this.resizeObserver.disconnect();
+        })
     }
     jsx(): React.ComponentChild {
-        return <div style={{width:'100%',height:'100%',...this.props.divStyle}} ref={this.container}>{this.floatWindowVNodes}</div>
+        return <div style={{width:'100%',height:'100%',...this.props.divStyle}} ref={this.reactContainer}>{this.floatWindowVNodes}</div>
     }
     appendFloatWindow(window:React.VNode,active?:boolean){
         active=active??true;
@@ -313,8 +308,8 @@ export class WindowGroup<Props={}> extends JsxClassComponent<Props&{divStyle?:Re
     }
     getSize(){
         return {
-            width:this.container.current?.clientWidth??0,
-            height:this.container.current?.clientHeight??0
+            width:this.reactContainer.current?.clientWidth??0,
+            height:this.reactContainer.current?.clientHeight??0
         }
     }
 }
