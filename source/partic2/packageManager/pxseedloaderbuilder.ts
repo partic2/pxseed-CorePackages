@@ -134,6 +134,7 @@ export class PxseedLoaderBuilder{
     //Enable geckoview on android(enlarge the .apk size).
     androidEnableGeckoView=false;
     debugBuild=false;
+    bundlePrebuiltTypescript=true;
     // bundle electron4pxseed into release.
     bundleElectron=false;
     electron4pxseedVersion:string='1.0';
@@ -333,6 +334,9 @@ export class PxseedLoaderBuilder{
                 let relpath=path.substring(sourcePath.length+1).replace(/\\/g,'/');
                 return !filter(relpath);
             })
+        }
+        if(this.bundlePrebuiltTypescript){
+            await this.doBundlePrebuiltTypescript(this.pxseedLoaderSource+'/commonj/src/main/assets/res/pxseed/www');
         }
         for(let t1 of this.extraPxseedBundle){
             let sourcePath=[pxseedRoot,...t1].join(pathsep);
@@ -549,6 +553,10 @@ enableGeckoView=${this.androidEnableGeckoView}
         await platformNativePathCopyFilesNewer(resolverDest,resolverSrc);
         let destDir=[newWWWRoot,'partic2','electron4pxseed'].join(pathsep);
         log.info(`electron4pxseed bundled to ${destDir}, electron at ${install.dir}`);
+    }
+    async doBundlePrebuiltTypescript(newWWWRoot:string){
+        await this.ensurePxseedPackageInstalled('partic2/prebuiltTypescript5d8');
+        await platformNativePathCopyFilesNewer(platformNativePathJoin(newWWWRoot,'partic2','prebuiltTypescript5d8'),platformNativePathJoin(getWWWRoot(),'partic2','prebuiltTypescript5d8'));
     }
     async buildDesktopRelease(){
         let tjsi=await this.ensureTjsi();

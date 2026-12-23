@@ -190,12 +190,50 @@ function getPMConfigFromPcfg(config:PxseedConfig):PackageManagerConfig|null{
     }
 }
 
-interface RepoConfig{
+export interface RepoConfig{
     version:number
     repositories?:{
         scope?:{[name:string]:string[]}
     }
 };
+
+export interface PackageArchiveFileEntry{
+    path:string,
+    size:number
+}
+
+export interface PackageArchivePackageInfo{
+    name:string,
+    sourcePath:string,
+    dependencies:string[],
+    selected?:boolean
+}
+
+export interface PackageArchiveMetadata{
+    format:'pxseed-package-archive',
+    version:number,
+    createdAt:number,
+    repos:RepoConfig,
+    packages:PackageArchivePackageInfo[],
+    files:PackageArchiveFileEntry[]
+}
+
+export interface ExportPackagesArchiveResult{
+    fileName:string,
+    data:Uint8Array,
+    packages:string[]
+}
+
+export interface ExportPackagesArchiveToFileResult{
+    filePath:string,
+    size:number,
+    packages:string[]
+}
+
+export interface ImportPackagesArchiveResult{
+    installed:string[],
+    failed:Array<{name:string,error:string}>
+}
 
 let builtinPartic2Repos=[
     'https://gitee.com/partic/pxseed-${subname}.git',
@@ -299,7 +337,7 @@ async function getOutputDirForPakcage(pkgname:string){
 
 let pendingInstallingTask=new Map<string,future<void>>();
 
-export async function installLocalPackage(path2:string){
+export async function installLocalPackage(path2:string,options?:{offline?:boolean}){
     const {fs,path,wwwroot}=await getNodeCompatApi();
     let pxseedConfig=await utilsi.readJson(path.join(path2,"pxseed.config.json")) as PxseedConfig;
     let pkgname=pxseedConfig.name as string;
@@ -309,7 +347,7 @@ export async function installLocalPackage(path2:string){
     }
     pendingInstallingTask.set(pkgname,new future())
     try{
-        let destDir=await getSourceDirForPackage(pkgname);
+        let destDir=options?.offline?path2:await getSourceDirForPackage(pkgname);
         await fs.mkdir(destDir,{recursive:true});
         if(path2!=destDir){
             await copyFilesNewer(destDir,path2);
@@ -317,7 +355,7 @@ export async function installLocalPackage(path2:string){
         //add repositories before dependencies resolving.
         let pkgConfig=getPMConfigFromPcfg(pxseedConfig);
         await RepositoriesRegistry.upgradeFromPkgConfig(pkgConfig);
-        if(pkgConfig?.dependencies!=undefined){
+        if(pkgConfig?.dependencies!=undefined && options?.offline!==true){
             for(let dep of pkgConfig.dependencies){
                 let config=await getPxseedConfigForPackage(dep);
                 if(config==null){
@@ -338,7 +376,11 @@ export async function installLocalPackage(path2:string){
             }
         }
         try{
-            await buildPackageAndNotfiy(pkgname);
+            if(options?.offline){
+                await buildPackageFromSourceDir(pkgname,destDir);
+            }else{
+                await buildPackageAndNotfiy(pkgname);
+            }
         }catch(err:any){
             throwIfAbortError(err);
             log.error(err+err.stack);
@@ -381,21 +423,24 @@ export async function getRepoInfoFromPkgName(pkgFullName:string){
 }
 
 
-export async function buildPackageAndNotfiy(pkgName:string){
+async function buildPackageFromSourceDir(pkgName:string,buildPath:string){
     let { processDirectory } =await import('pxseedBuildScript/buildlib');
-    let {path,wwwroot}=await getNodeCompatApi();
     let wrapConsole={...globalThis.console};
     let curTask=Task.currentTask;
     wrapConsole.debug=(...msg:any[])=>{curTask?.fork(function*(){log.debug(...msg)}).run();}
     wrapConsole.info=(...msg:any[])=>{curTask?.fork(function*(){log.info(...msg)}).run();};
     wrapConsole.warn=(...msg:any[])=>{curTask?.fork(function*(){log.warn(...msg)}).run();};
     wrapConsole.error=(...msg:any[])=>{curTask?.fork(function*(){log.error(...msg)}).run();};
-    let buildPath=await getSourceDirForPackage(pkgName);
     await withConsole(wrapConsole,()=>processDirectory(buildPath));
     listener.onBuild.forEach((l)=>{import(l.module).then(m=>m[l.func](pkgName)).catch(()=>{})});
     try{
         await updatePackagesDatabase(pkgName);
     }catch(err){}
+}
+
+export async function buildPackageAndNotfiy(pkgName:string){
+    let buildPath=await getSourceDirForPackage(pkgName);
+    await buildPackageFromSourceDir(pkgName,buildPath);
 }
 
 export async function uninstallPackage(pkgname:string){
@@ -588,39 +633,277 @@ export async function unloadPackageModules(pkg:string){
 }
 
 
-export async function exportPackagesInstallation(){
-    let repos=await RepositoriesRegistry.ensureRepoCfg();   
-    let pkgs=[];
-    for(let t1 of await listPackagesArray('')){
-        pkgs.push(t1.name);
+const packageArchiveMagic=new TextEncoder().encode('PXSEEDPK');
+const packageArchiveVersion=1;
+
+function getPackageDependenciesFromConfig(config:PxseedConfig){
+    let pmcfg=getPMConfigFromPcfg(config);
+    if(pmcfg?.dependencies==undefined)return [];
+    return pmcfg.dependencies.filter(t1=>typeof t1==='string' && t1!=='' && !t1.startsWith('npm:'));
+}
+
+async function scanSourcePackages():Promise<Map<string,{sourceDir:string,sourcePath:string,config:PxseedConfig}>>{
+    const {fs,path,wwwroot}=await getNodeCompatApi();
+    let sourceRoot=path.join(wwwroot,'..','source');
+    let result=new Map<string,{sourceDir:string,sourcePath:string,config:PxseedConfig}>();
+    async function walk(dir:string,depth:number){
+        if(depth<=0)return;
+        let entries:any[];
+        try{
+            entries=await fs.readdir(dir,{withFileTypes:true});
+        }catch(err){
+            return;
+        }
+        if(entries.some(t1=>t1.isFile() && t1.name==='pxseed.config.json')){
+            try{
+                let config=await utilsi.readJson(path.join(dir,'pxseed.config.json')) as PxseedConfig;
+                if(config!=null && typeof config.name==='string' && config.name!==''){
+                    let rel=dir.substring(sourceRoot.length).replace(/^[\\/]+/,'').replace(/\\/g,'/');
+                    result.set(config.name,{sourceDir:dir,sourcePath:'source/'+rel,config});
+                }
+            }catch(err){}
+        }
+        for(let entry of entries){
+            if(!entry.isDirectory())continue;
+            if(entry.name==='.git'||entry.name==='node_modules')continue;
+            await walk(path.join(dir,entry.name),depth-1);
+        }
     }
-    return {repos,pkgs};
+    await walk(sourceRoot,20);
+    return result;
+}
+
+async function collectPackageFiles(fs:any,path:any,dir:string,archiveDir:string,fileMap:Map<string,Uint8Array>,maxDepth=30){
+    if(maxDepth<=0)return;
+    let entries:any[];
+    try{
+        entries=await fs.readdir(dir,{withFileTypes:true});
+    }catch(err){
+        return;
+    }
+    entries.sort((a:any,b:any)=>String(a.name).localeCompare(String(b.name)));
+    for(let entry of entries){
+        if(entry.name==='.git'||entry.name==='node_modules')continue;
+        let full=path.join(dir,entry.name);
+        if(entry.isDirectory()){
+            await collectPackageFiles(fs,path,full,archiveDir+'/'+entry.name,fileMap,maxDepth-1);
+        }else if(entry.isFile()){
+            let archivePath=archiveDir+'/'+entry.name;
+            if(fileMap.has(archivePath))continue;
+            let data=await fs.readFile(full);
+            fileMap.set(archivePath,new Uint8Array(data));
+        }
+    }
+}
+
+function sortPackageInfosByDependency(infos:PackageArchivePackageInfo[]){
+    let byName=new Map<string,PackageArchivePackageInfo>();
+    for(let info of infos)byName.set(info.name,info);
+    let result=new Array<PackageArchivePackageInfo>();
+    let visiting=new Set<string>();
+    let visited=new Set<string>();
+    function visit(name:string){
+        if(visited.has(name)||visiting.has(name))return;
+        let info=byName.get(name);
+        if(info==null)return;
+        visiting.add(name);
+        for(let dep of info.dependencies??[])visit(dep);
+        visiting.delete(name);
+        visited.add(name);
+        result.push(info);
+    }
+    for(let info of infos)visit(info.name);
+    return result;
+}
+
+function validateArchivePath(p:string){
+    if(typeof p!=='string'||p===''||p.includes('\0')){
+        throw new Error('Invalid package archive file path.');
+    }
+    let normalized=p.replace(/\\/g,'/');
+    if(normalized.startsWith('/')||/^[a-zA-Z]:/.test(normalized)){
+        throw new Error('Invalid package archive file path: '+p);
+    }
+    let parts=normalized.split('/').filter(t1=>t1!=='' && t1!=='.');
+    if(parts.length===0 || parts.some(t1=>t1==='..')){
+        throw new Error('Invalid package archive file path: '+p);
+    }
+    return parts.join('/');
+}
+
+function parsePackageArchive(data:Uint8Array){
+    if(data.byteLength<packageArchiveMagic.length+4){
+        throw new Error('Invalid package archive: file is too small.');
+    }
+    for(let i=0;i<packageArchiveMagic.length;i++){
+        if(data[i]!==packageArchiveMagic[i]){
+            throw new Error('Invalid package archive: bad magic.');
+        }
+    }
+    let dv=new DataView(data.buffer,data.byteOffset,data.byteLength);
+    let headerLength=dv.getUint32(packageArchiveMagic.length,true);
+    let headerStart=packageArchiveMagic.length+4;
+    if(headerLength===0 || headerStart+headerLength>data.byteLength){
+        throw new Error('Invalid package archive: bad header length.');
+    }
+    let metadata=JSON.parse(new TextDecoder().decode(data.subarray(headerStart,headerStart+headerLength))) as PackageArchiveMetadata;
+    if(metadata==null || metadata.format!=='pxseed-package-archive'){
+        throw new Error('Invalid package archive: unknown format.');
+    }
+    if(metadata.version!==packageArchiveVersion){
+        throw new Error(`Unsupported package archive version: ${metadata.version}`);
+    }
+    if(!Array.isArray(metadata.files)||!Array.isArray(metadata.packages)){
+        throw new Error('Invalid package archive: missing file table.');
+    }
+    let pos=headerStart+headerLength;
+    let files=new Array<{path:string,data:Uint8Array}>();
+    for(let entry of metadata.files){
+        if(entry==null || typeof entry.path!=='string' || typeof entry.size!=='number'
+            || !Number.isFinite(entry.size) || entry.size<0 || Math.floor(entry.size)!==entry.size){
+            throw new Error('Invalid package archive: bad file entry.');
+        }
+        let safePath=validateArchivePath(entry.path);
+        if(pos+entry.size>data.byteLength){
+            throw new Error('Invalid package archive: truncated file data.');
+        }
+        files.push({path:safePath,data:data.subarray(pos,pos+entry.size)});
+        pos+=entry.size;
+    }
+    return {metadata,files};
+}
+
+async function buildPackagesArchive(packageNames?:string[]):Promise<ExportPackagesArchiveResult>{
+    const {fs,path,wwwroot}=await getNodeCompatApi();
+    let sourcePackages=await scanSourcePackages();
+    let selectedNames=(packageNames==null?Array.from(sourcePackages.keys()):packageNames)
+        .filter(t1=>typeof t1==='string' && t1!=='');
+    let selectedSet=new Set(selectedNames);
+    let queue=Array.from(selectedSet);
+    let included=new Map<string,PackageArchivePackageInfo>();
+    for(let idx=0;idx<queue.length;idx++){
+        let name=queue[idx];
+        if(included.has(name))continue;
+        let info=sourcePackages.get(name);
+        if(info==null){
+            throw new Error(`Source package not found: ${name}`);
+        }
+        let deps=getPackageDependenciesFromConfig(info.config);
+        included.set(name,{
+            name,
+            sourcePath:info.sourcePath,
+            dependencies:deps,
+            selected:selectedSet.has(name)?true:undefined,
+        });
+        for(let dep of deps){
+            if(!included.has(dep))queue.push(dep);
+        }
+    }
+    let orderedPackages=sortPackageInfosByDependency(Array.from(included.values()));
+    let rootDir=path.join(wwwroot,'..');
+    let fileMap=new Map<string,Uint8Array>();
+    for(let pkg of orderedPackages){
+        let sourceDir=path.join(rootDir,...pkg.sourcePath.split('/'));
+        await collectPackageFiles(fs,path,sourceDir,pkg.sourcePath,fileMap);
+    }
+    try{
+        let data=await fs.readFile(path.join(rootDir,'source','tsconfig.base.json'));
+        if(!fileMap.has('source/tsconfig.base.json')){
+            fileMap.set('source/tsconfig.base.json',new Uint8Array(data));
+        }
+    }catch(err){}
+    let fileEntries=Array.from(fileMap.entries()).map(([p,data])=>({path:p,data}));
+    let repos=await RepositoriesRegistry.ensureRepoCfg();
+    let metadata:PackageArchiveMetadata={
+        format:'pxseed-package-archive',
+        version:packageArchiveVersion,
+        createdAt:GetCurrentTime().getTime(),
+        repos,
+        packages:orderedPackages,
+        files:fileEntries.map(t1=>({path:t1.path,size:t1.data.byteLength})),
+    };
+    let headerBytes=new TextEncoder().encode(JSON.stringify(metadata));
+    let totalSize=packageArchiveMagic.length+4+headerBytes.length;
+    for(let file of fileEntries)totalSize+=file.data.byteLength;
+    let out=new Uint8Array(totalSize);
+    out.set(packageArchiveMagic,0);
+    new DataView(out.buffer,out.byteOffset,out.byteLength).setUint32(packageArchiveMagic.length,headerBytes.length,true);
+    out.set(headerBytes,packageArchiveMagic.length+4);
+    let pos=packageArchiveMagic.length+4+headerBytes.length;
+    for(let file of fileEntries){
+        out.set(file.data,pos);
+        pos+=file.data.byteLength;
+    }
+    let createdAt=new Date(metadata.createdAt);
+    let pad=(v:number)=>String(v).padStart(2,'0');
+    let fileName=`pxseed-packages-${createdAt.getFullYear()}${pad(createdAt.getMonth()+1)}${pad(createdAt.getDate())}`
+        +`-${pad(createdAt.getHours())}${pad(createdAt.getMinutes())}${pad(createdAt.getSeconds())}.pxpack`;
+    return {fileName,data:out,packages:orderedPackages.map(t1=>t1.name)};
 }
 
 
-export async function importPackagesInstallation(installationInfo:{repos:RepoConfig,pkgs:string[]}){
+export async function exportPackagesArchive(packageNames?:string[]):Promise<ExportPackagesArchiveResult>{
+    return await buildPackagesArchive(packageNames);
+}
+
+export async function exportPackagesArchiveToFile(packageNames:string[]|undefined,filePath:string):Promise<ExportPackagesArchiveToFileResult>{
+    let target=filePath;
+    let result=await buildPackagesArchive(packageNames);
+    await ensureDefaultFileSystem();
+    assert(defaultFileSystem!=null,'defaultFileSystem is not available.');
+    if(await defaultFileSystem.filetype(target)==='dir'){
+        target=path.join(target,result.fileName);
+    }
+    await defaultFileSystem.writeAll(target,result.data);
+    return {filePath:target,size:result.data.byteLength,packages:result.packages};
+}
+
+export async function importPackagesArchive(archive:Uint8Array|ArrayBuffer):Promise<ImportPackagesArchiveResult>{
+    if(archive==null){
+        throw new Error('Invalid package archive.');
+    }
+    let archiveBytes=archive instanceof Uint8Array?archive:new Uint8Array(archive);
+    let {metadata,files}=parsePackageArchive(archiveBytes);
     const {fs,path,wwwroot}=await getNodeCompatApi();
-    let {repos,pkgs}=installationInfo;
-    for(let name in repos.repositories!.scope){
-        let repoUrls=repos.repositories!.scope[name];
-        await RepositoriesRegistry.setScopeRepo(name,repoUrls);
+    let rootDir=path.join(wwwroot,'..');
+    let scopeRepos=metadata.repos?.repositories?.scope;
+    if(scopeRepos!=undefined){
+        for(let scopeName in scopeRepos){
+            await RepositoriesRegistry.setScopeRepo(scopeName,scopeRepos[scopeName]);
+        }
     }
-    for(let pkg of pkgs){
+    for(let file of files){
+        let target=path.join(rootDir,...file.path.split('/'));
+        await fs.mkdir(path.dirname(target),{recursive:true});
+        await fs.writeFile(target,file.data);
+    }
+    let ordered=sortPackageInfosByDependency(metadata.packages);
+    let installed=new Array<string>();
+    let failed=new Array<{name:string,error:string}>();
+    for(let pkg of ordered){
         try{
-            let existed=false;
-            try{
-                await fs.access(path.join(sourceDir,...pkg.split('/')));
-                existed=true;
-            }catch(e){}
-            if(!existed){
-                let fetchResult=await fetchPackage(pkg);
-                assert(fetchResult!=null);
-                await installLocalPackage(fetchResult.localPath!);
-            }
-        }catch(e:any){
-            log.warn(`importPackagesInstallation install package ${pkg} failed.`+e.toString())
-        };
+            let sourcePath=validateArchivePath(pkg.sourcePath);
+            let sourceDir=path.join(rootDir,...sourcePath.split('/'));
+            await installLocalPackage(sourceDir,{offline:true});
+            installed.push(pkg.name);
+        }catch(err:any){
+            throwIfAbortError(err);
+            log.error(`importPackagesArchive install package ${pkg.name} failed.`+err.toString());
+            failed.push({name:pkg.name,error:err?.message??String(err)});
+        }
     }
+    return {installed,failed};
+}
+
+export async function importPackagesArchiveFromFile(filePath:string):Promise<ImportPackagesArchiveResult>{
+    let source=filePath;
+    await ensureDefaultFileSystem();
+    assert(defaultFileSystem!=null,'defaultFileSystem is not available.');
+    let data=await defaultFileSystem.readAll(source);
+    if(data==null){
+        throw new Error(`File not found: ${source}`);
+    }
+    return await importPackagesArchive(data);
 }
 
 export async function cleanPackageInstallCache(){

@@ -4,10 +4,10 @@ import { ReactRefEx, ReactRender, css} from 'partic2/pComponentUi/domui'
 import {bindToRemoteRpcTask, getPersistentRegistered, importRemoteModule,ServerHostWorker1RpcName} from 'partic2/pxprpcClient/registry'
 import { GetCurrentTime, LogHandlerArg0, Ref2, Task, assert, future, requirejs, sleep, throwIfAbortError } from 'partic2/jsutils1/base'
 import { BuildUrlFromJsEntryModule, GetJsEntry, GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
-import {promptWithForm, SimpleReactForm1} from 'partic2/pComponentUi/input'
+import {promptWithForm, SimpleReactForm1, ValueCheckBox} from 'partic2/pComponentUi/input'
 import {alert, appendFloatWindow, confirm, prompt, css as windowCss, WindowComponent, removeFloatWindow, rootWindowGroup, ensureRootWindowContainer, language} from 'partic2/pComponentUi/window'   
 var registryModuleName='partic2/packageManager/registry';
-import {TaskLocalRef,Singleton, utf8conv, newEventBuffer} from 'partic2/CodeRunner/jsutils2'
+import {TaskLocalRef,Singleton, newEventBuffer} from 'partic2/CodeRunner/jsutils2'
 
 export var __name__=requirejs.getLocalRequireModule(require);
 //remote code context
@@ -24,8 +24,18 @@ let i18n={
     filter:'filter',
     urlOrPackageName:'url/package name',
     packageName:'package name',
-    exportInstallation:'export installation',
-    importInstallation:'import installation',
+    exportPackageArchive:'export package archive',
+    importPackageArchive:'import package archive',
+    packageNamesPerLine:'package names (one per line)',
+    saveFilePath:'save to server file path',
+    importFilePath:'load from server file path',
+    browserDownload:'browser download',
+    browserUpload:'browser upload',
+    filePathHint:'absolute path in the server file system, e.g. /D:/path/archive.pxpack',
+    exported:'exported',
+    imported:'imported',
+    exporting:'exporting...',
+    importing:'importing...',
     createPackage:'create package',
     webui:'webui',
     uninstall:'uninstall',
@@ -46,8 +56,18 @@ if(language.get().split('-').includes('zh')){
     i18n.filter='过滤'
     i18n.urlOrPackageName='url或包名'
     i18n.packageName='包名'
-    i18n.exportInstallation='导出安装配置'
-    i18n.importInstallation='导入安装配置'
+    i18n.exportPackageArchive='导出包归档'
+    i18n.importPackageArchive='导入包归档'
+    i18n.packageNamesPerLine='要打包的包名（每行一个）'
+    i18n.saveFilePath='保存到服务器文件路径'
+    i18n.importFilePath='从服务器文件路径导入'
+    i18n.browserDownload='使用浏览器下载'
+    i18n.browserUpload='使用浏览器上传'
+    i18n.filePathHint='服务器文件系统中的绝对路径，例如 /D:/path/archive.pxpack'
+    i18n.exported='导出完成'
+    i18n.imported='导入完成'
+    i18n.exporting='正在导出...'
+    i18n.importing='正在导入...'
     i18n.createPackage='创建包'
     i18n.uninstall='卸载'
     i18n.error='错误'
@@ -282,16 +302,109 @@ class PackagePanel extends React.Component<{},{
             this.setState({statusText:''});
         }
     }
-    async exportPackagesInstallation(){
-        const registry=await remoteModule.registry.get();
-        let result=await registry.exportPackagesInstallation!();
-        RequestDownload(new TextEncoder().encode(JSON.stringify(result)),'export.txt')
+    async exportPackagesArchive(){
+        let finalStatus='';
+        let lastInput={packages:'',browserDownload:false,filePath:''};
+        try{
+            while(true){
+                let input=await promptWithForm(<SimpleReactForm1>{(form1)=>{
+                    return <div style={{padding:'8px',minWidth:'320px'}}>
+                        <div>{i18n.packageNamesPerLine}:</div>
+                        <PlainTextEditorInput ref={form1.getRefForInput('packages')} divStyle={{border:'solid 1px #888',minHeight:'120px'}}/>
+                        <label style={{display:'flex',alignItems:'center',gap:'6px',marginTop:'6px'}}>
+                            <ValueCheckBox ref={form1.getRefForInput('browserDownload')}/>
+                            <span>{i18n.browserDownload}</span>
+                        </label>
+                        <div>{i18n.saveFilePath}:</div>
+                        <input style={{width:'100%',boxSizing:'border-box'}} ref={form1.getRefForInput('filePath')} type='text'/>
+                        <div style={{fontSize:'12px',opacity:0.7}}>{i18n.filePathHint}</div>
+                    </div>
+                }}</SimpleReactForm1>,{title:i18n.exportPackageArchive,initialValue:lastInput});
+                if(input==null)return;
+                lastInput={
+                    packages:String(input.packages??''),
+                    browserDownload:input.browserDownload===true,
+                    filePath:String(input.filePath??''),
+                };
+                let names=lastInput.packages.split(/\r?\n/).map(t1=>t1.trim()).filter(t1=>t1!=='');
+                if(names.length===0){
+                    await alert(i18n.packageNamesPerLine,i18n.error);
+                    continue;
+                }
+                let filePath=lastInput.filePath.trim();
+                if(!lastInput.browserDownload && filePath===''){
+                    await alert(i18n.saveFilePath,i18n.error);
+                    continue;
+                }
+                try{
+                    const registry=await remoteModule.registry.get();
+                    this.setState({statusText:i18n.exporting});
+                    if(lastInput.browserDownload){
+                        let result=await registry.exportPackagesArchive!(names);
+                        RequestDownload(result.data as any,result.fileName);
+                    }else{
+                        let result=await registry.exportPackagesArchiveToFile!(names,filePath);
+                        finalStatus=i18n.exported+': '+result.filePath;
+                    }
+                    return;
+                }catch(err:any){
+                    throwIfAbortError(err);
+                    await alert('Failed:'+err.message+(err.remoteStack??''),i18n.error);
+                }finally{
+                    this.setState({statusText:''});
+                }
+            }
+        }catch(err:any){
+            throwIfAbortError(err);
+            await alert('Failed:'+err.message+(err.remoteStack??''),i18n.error);
+        }finally{
+            this.setState({statusText:finalStatus});
+        }
     }
-    async importPackagesInstallation(){
-        let selected=await selectFile();
-        if(selected!=null && selected.length>0){
-            let registry=await remoteModule.registry.get();
-            registry.importPackagesInstallation!(JSON.parse(utf8conv(new Uint8Array(await selected.item(0)!.arrayBuffer()))));
+    async importPackagesArchive(){
+        let finalStatus='';
+        try{
+            let input=await promptWithForm(<SimpleReactForm1>{(form1)=>{
+                return <div style={{padding:'8px',minWidth:'320px'}}>
+                    <label style={{display:'flex',alignItems:'center',gap:'6px'}}>
+                        <ValueCheckBox ref={form1.getRefForInput('browserUpload')}/>
+                        <span>{i18n.browserUpload}</span>
+                    </label>
+                    <div>{i18n.importFilePath}:</div>
+                    <input style={{width:'100%',boxSizing:'border-box'}} ref={form1.getRefForInput('filePath')} type='text'/>
+                    <div style={{fontSize:'12px',opacity:0.7}}>{i18n.filePathHint}</div>
+                </div>
+            }}</SimpleReactForm1>,{title:i18n.importPackageArchive,initialValue:{
+                browserUpload:false,filePath:''
+            }});
+            if(input==null)return;
+            let filePath=String(input.filePath??'').trim();
+            if(input.browserUpload!==true && filePath===''){
+                await alert(i18n.importFilePath,i18n.error);
+                return;
+            }
+            const registry=await remoteModule.registry.get();
+            let result:any;
+            this.setState({statusText:i18n.importing});
+            if(input.browserUpload===true){
+                let selected=await selectFile();
+                if(selected==null || selected.length===0)return;
+                let data=new Uint8Array(await selected.item(0)!.arrayBuffer());
+                result=await registry.importPackagesArchive!(data);
+            }else{
+                result=await registry.importPackagesArchiveFromFile!(filePath);
+            }
+            await this.refreshList();
+            let failed=result?.failed??[];
+            if(failed.length>0){
+                await alert(failed.map((t1:any)=>t1.name+': '+t1.error).join('\n'),i18n.error);
+            }
+            finalStatus=i18n.imported+': '+(result?.installed?.length??0);
+        }catch(err:any){
+            throwIfAbortError(err);
+            await alert('Failed:'+err.message+(err.remoteStack??''),i18n.error);
+        }finally{
+            this.setState({statusText:finalStatus});
         }
     }
     filterString:string='webui'
@@ -603,8 +716,8 @@ import2env('partic2/packageManager/registry');`,
                     <SimpleButton onClick={()=>this.install()}>{i18n.install}</SimpleButton>
                     <SimpleButton onClick={()=>this.uninstall()}>{i18n.uninstall}</SimpleButton>
                     <SimpleButton onClick={()=>this.showCreatePackage()}>{i18n.createPackage}</SimpleButton>
-                    <SimpleButton onClick={()=>this.exportPackagesInstallation()} >{i18n.exportInstallation}</SimpleButton>
-                    <SimpleButton onClick={()=>this.importPackagesInstallation()} >{i18n.importInstallation}</SimpleButton>
+                    <SimpleButton onClick={()=>this.exportPackagesArchive()} >{i18n.exportPackageArchive}</SimpleButton>
+                    <SimpleButton onClick={()=>this.importPackagesArchive()} >{i18n.importPackageArchive}</SimpleButton>
                     <SimpleButton onClick={()=>this.upgradeCorePackages()} >{i18n.upgradeCorePackages}</SimpleButton>
                     <SimpleButton onClick={()=>this.cleanPackageInstallCache()} >{i18n.cleanPackageInstallCache}</SimpleButton>
                     <SimpleButton onClick={()=>this.updatePackageIndex()} >{i18n.updatePackageIndex}</SimpleButton>
