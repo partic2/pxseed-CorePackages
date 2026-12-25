@@ -283,7 +283,7 @@ export let openNewWindow=async function(contentVNode:React.VNode,options?:OpenNe
 }
 
 
-let baseWindowComponnet:React.VNode|null=null
+export let baseWindowComponnet:React.VNode|null=null
 let baseWindowRef=new ReactRefEx<WindowComponent>();
 
 
@@ -292,10 +292,10 @@ export function setBaseWindowView(vnode:React.VNode){
     if(baseWindowComponnet!=null){
         removeFloatWindow(baseWindowComponnet);
     }
-    baseWindowComponnet=vnode;
-    appendFloatWindow(<WindowComponent disableUserInputActivate={true} borderless={true} ref={baseWindowRef} >
+    baseWindowComponnet=<WindowComponent disableUserInputActivate={true} borderless={true} ref={baseWindowRef} >
         {vnode}
-    </WindowComponent>);
+    </WindowComponent>;
+    appendFloatWindow(baseWindowComponnet);
     rootWindowGroup.waitValid().then((wndGroup) => {
         wndGroup.resizeEvent.setListener(__name__ + '.setBaseWindowView', () => {
             if (baseWindowRef.current != null) {
