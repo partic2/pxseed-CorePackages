@@ -13,6 +13,7 @@ export let __name__=requirejs.getLocalRequireModule(require);
 
 let log=logger.getLogger(__name__);
 
+
 export let listener={
     onBuild:new Array<{module:string,func:string}>(),
     onInstall:new Array<{module:string,func:string}>(),
@@ -139,7 +140,7 @@ export async function UpgradeCorePackages(){
             }
         }
         try{
-            await RepositoriesRegistry.updateScopeRepo('partic2',builtinPartic2Repos)
+            await PackageDatabases.updateScopeRepo('partic2',builtinPartic2Repos)
         }catch(err:any){
             log.error('UpgradeCorePackages:updateScopeRepo failed with '+err.toString());
         }
@@ -179,9 +180,6 @@ export interface PackageManagerConfig{
 }
 
 
-
-let pkgdbName=__name__+'/pkgdb';
-
 function getPMConfigFromPcfg(config:PxseedConfig):PackageManagerConfig|null{
     if(config.extra && (__name__ in config.extra)){
         return config.extra[__name__];
@@ -189,13 +187,6 @@ function getPMConfigFromPcfg(config:PxseedConfig):PackageManagerConfig|null{
         return null;
     }
 }
-
-export interface RepoConfig{
-    version:number
-    repositories?:{
-        scope?:{[name:string]:string[]}
-    }
-};
 
 export interface PackageArchiveFileEntry{
     path:string,
@@ -213,7 +204,6 @@ export interface PackageArchiveMetadata{
     format:'pxseed-package-archive',
     version:number,
     createdAt:number,
-    repos:RepoConfig,
     packages:PackageArchivePackageInfo[],
     files:PackageArchiveFileEntry[]
 }
@@ -240,43 +230,97 @@ let builtinPartic2Repos=[
     'https://cnb.cool/partic2/pxseed-${subname}.git',
     'https://github.com/partic2/pxseed-${subname}.git'
 ];
-let initRepoConfig:RepoConfig={
-    version:1,
-    repositories:{scope:{
-        'partic2':builtinPartic2Repos
-    }}
+let defaultScopeRepos:{[scopeName:string]:string[]}={
+    'partic2':builtinPartic2Repos
 }
-export let RepositoriesRegistry={
-    ensureRepoCfg:async function(){
-        let pkgdb=await kvStore(pkgdbName);
-        let repoCfg=await pkgdb.getItem('repo') as RepoConfig|null;
-        if(repoCfg==null){
-            repoCfg=initRepoConfig;
-            await pkgdb.setItem('repo',repoCfg);
+type PackageListenerEventType='onServerStartup'|'onWebuiStartup'|'onInstalled';
+interface PackageListenerEntry{
+    module:string,
+    func:string
+}
+type PackageListenerMap=Record<PackageListenerEventType,PackageListenerEntry[]>;
+const packageListenerEventTypes:PackageListenerEventType[]=['onServerStartup','onWebuiStartup','onInstalled'];
+
+class CPackageDatabases{
+    dbpath=__name__+'/pkgdb';
+    protected scopeKeyPrefix='scopeRepo:';
+    protected migration:Promise<void>|null=null;
+    protected listenerCacheKey='listenerCache';
+    protected listenerCacheVersion=1;
+    protected cachedPackageListeners:Record<string,PackageListenerMap>={};
+    protected cachedListenersLastBuildTime=-1;
+    protected listenerCacheLoaded=false;
+    protected listenerCacheLoading:Promise<void>|null=null;
+    protected scopeKey(scopeName:string){
+        return this.scopeKeyPrefix+scopeName;
+    }
+    protected async getDb(){
+        return await kvStore(this.dbpath);
+    }
+    protected ensureMigrated(){
+        if(this.migration==null){
+            this.migration=this.migrate().catch((err)=>{
+                this.migration=null;
+                throw err;
+            });
         }
-        assert(repoCfg.version<=1,'version not support');
-        if(repoCfg.repositories==undefined){
-            repoCfg.repositories=initRepoConfig.repositories
+        return this.migration;
+    }
+    //Migrate the legacy single-entry config into one key per scope.
+    protected async migrate(){
+        let pkgdb=await this.getDb();
+        let oldCfg=await pkgdb.getItem('repo') as {
+            version?:number,
+            repositories?:{scope?:{[name:string]:string[]}}
+        }|null;
+        if(oldCfg!=null){
+            assert((oldCfg.version??1)<=1,'version not support');
+            let scopes=oldCfg.repositories?.scope??defaultScopeRepos;
+            for(let scopeName in scopes){
+                if(await pkgdb.getItem(this.scopeKey(scopeName))==null){
+                    await pkgdb.setItem(this.scopeKey(scopeName),scopes[scopeName].slice());
+                }
+            }
+            await pkgdb.delete('repo');
+            return;
         }
-        if(repoCfg.repositories!.scope==undefined){
-            repoCfg.repositories!.scope=initRepoConfig.repositories?.scope;
+        let keys=await pkgdb.getAllKeysArray();
+        if(!keys.some(t1=>t1.startsWith(this.scopeKeyPrefix))){
+            for(let scopeName in defaultScopeRepos){
+                await pkgdb.setItem(this.scopeKey(scopeName),defaultScopeRepos[scopeName].slice());
+            }
         }
-        await pkgdb.setItem('repo',repoCfg);
-        return repoCfg;
-    },
-    getScopeRepo:async function(scopeName:string){
-        let repoCfg=await this.ensureRepoCfg();
-        return await repoCfg.repositories?.scope?.[scopeName]
-    },
-    setScopeRepo:async function(scopeName:string,repos:string[]){
-        let repoCfg=await this.ensureRepoCfg();
-        repoCfg.repositories!.scope![scopeName]=repos;
-        let pkgdb=await kvStore(pkgdbName);
-        await pkgdb.setItem('repo',repoCfg);
-    },
-    updateScopeRepo:async function(scopeName:string,repos:string[]){
+    }
+    async listScopeNames(){
+        await this.ensureMigrated();
+        let pkgdb=await this.getDb();
+        let keys=await pkgdb.getAllKeysArray();
+        return keys.filter(t1=>t1.startsWith(this.scopeKeyPrefix))
+            .map(t1=>t1.substring(this.scopeKeyPrefix.length)).sort();
+    }
+    async *iterateScopes(){
+        let scopeNames=await this.listScopeNames();
+        for(let scopeName of scopeNames){
+            let repos=await this.getScopeRepo(scopeName);
+            if(repos!=undefined){
+                yield {scope:scopeName,repos:repos.slice()};
+            }
+        }
+    }
+    async getScopeRepo(scopeName:string){
+        await this.ensureMigrated();
+        let pkgdb=await this.getDb();
+        let repos=await pkgdb.getItem(this.scopeKey(scopeName));
+        return Array.isArray(repos)?(repos as string[]).slice():undefined;
+    }
+    async setScopeRepo(scopeName:string,repos:string[]){
+        await this.ensureMigrated();
+        let pkgdb=await this.getDb();
+        await pkgdb.setItem(this.scopeKey(scopeName),repos.slice());
+    }
+    async updateScopeRepo(scopeName:string,repos:string[]){
         //!repo remove from repos
-        let cur=new Set(await RepositoriesRegistry.getScopeRepo(scopeName)??[]);
+        let cur=new Set(await this.getScopeRepo(scopeName)??[]);
         for(let t1 of repos){
             let repoFlags=t1.charAt(0);
             if(!['!'].includes(repoFlags)){
@@ -290,17 +334,173 @@ export let RepositoriesRegistry={
                 cur.add(t1);
             }
         }
-        await RepositoriesRegistry.setScopeRepo(scopeName,Array.from(cur));
-    },
-    upgradeFromPkgConfig:async function(pkgConfig:PackageManagerConfig|null){
+        await this.setScopeRepo(scopeName,Array.from(cur));
+    }
+    async upgradeFromPkgConfig(pkgConfig:PackageManagerConfig|null){
         if(pkgConfig?.repositories !=undefined){
             for(let scopeName in pkgConfig.repositories){
                 let toMerge=pkgConfig.repositories![scopeName];
                 assert(toMerge instanceof Array);
-                await RepositoriesRegistry.updateScopeRepo(scopeName,toMerge);
+                await this.updateScopeRepo(scopeName,toMerge);
             }
         }
     }
+
+    protected createEmptyListenerMap():PackageListenerMap{
+        return {onServerStartup:[],onWebuiStartup:[],onInstalled:[]};
+    }
+
+    protected extractPackageListeners(pkgName:string,pkgConfig:PxseedConfig):PackageListenerMap{
+        let result=this.createEmptyListenerMap();
+        let pmcfg=getPMConfigFromPcfg(pkgConfig);
+        if(pmcfg==null)return result;
+        for(let eventType of packageListenerEventTypes){
+            if(pmcfg[eventType]!=null){
+                try{
+                    let t1={...pmcfg[eventType]};
+                    if(/^\.\.?\//.test(t1.module)){
+                        t1.module=path.join(pkgName,t1.module);
+                    }
+                    result[eventType].push(t1);
+                }catch(err){}
+            }
+        }
+        return result;
+    }
+
+    protected normalizePackageListenerMap(raw:any):Record<string,PackageListenerMap>|null{
+        if(raw==null || typeof raw!=='object'){
+            return null;
+        }
+        let result:Record<string,PackageListenerMap>={};
+        for(let pkgName in raw){
+            let entry=raw[pkgName];
+            let normalized=this.createEmptyListenerMap();
+            for(let eventType of packageListenerEventTypes){
+                let list=entry?.[eventType];
+                if(Array.isArray(list)){
+                    for(let item of list){
+                        if(item!=null && typeof item.module==='string' && typeof item.func==='string'){
+                            normalized[eventType].push({module:item.module,func:item.func});
+                        }
+                    }
+                }
+            }
+            result[pkgName]=normalized;
+        }
+        return result;
+    }
+
+    protected async ensureListenerCacheLoaded(){
+        if(this.listenerCacheLoaded)return;
+        if(this.listenerCacheLoading==null){
+            this.listenerCacheLoading=(async()=>{
+                try{
+                    let db=await this.getDb();
+                    let raw=await db.getItem(this.listenerCacheKey) as any;
+                    if(raw!=null && raw.version===this.listenerCacheVersion && typeof raw.lastBuildTime==='number'){
+                        let packages=this.normalizePackageListenerMap(raw.packages);
+                        if(packages!=null){
+                            this.cachedPackageListeners=packages;
+                            this.cachedListenersLastBuildTime=raw.lastBuildTime;
+                            this.listenerCacheLoaded=true;
+                            return;
+                        }
+                    }
+                    this.cachedPackageListeners={};
+                    this.cachedListenersLastBuildTime=-1;
+                    this.listenerCacheLoaded=true;
+                }catch(err:any){
+                    log.warn('load package listener cache failed:'+err);
+                    this.cachedPackageListeners={};
+                    this.cachedListenersLastBuildTime=-1;
+                    this.listenerCacheLoaded=true;
+                }finally{
+                    this.listenerCacheLoading=null;
+                }
+            })();
+        }
+        await this.listenerCacheLoading;
+    }
+
+    protected async saveListenerCache(){
+        try{
+            let db=await this.getDb();
+            await db.setItem(this.listenerCacheKey,{
+                version:this.listenerCacheVersion,
+                lastBuildTime:this.cachedListenersLastBuildTime,
+                packages:this.cachedPackageListeners
+            });
+        }catch(err:any){
+            log.warn('save package listener cache failed:'+err);
+        }
+    }
+
+    protected async rebuildListenerCache(){
+        let packages:Record<string,PackageListenerMap>={};
+        for(let pkg of await listPackagesArray('')){
+            packages[pkg.name]=this.extractPackageListeners(pkg.name,pkg);
+        }
+        this.cachedPackageListeners=packages;
+        this.cachedListenersLastBuildTime=await getWWWLastBuildTime();
+        await this.saveListenerCache();
+    }
+
+    protected async updateListenerCacheForPackage(pkgName:string,buildTime?:number){
+        await this.ensureListenerCacheLoaded();
+        let pkgConfig=await getPxseedConfigForPackage(pkgName);
+        if(pkgConfig==null){
+            delete this.cachedPackageListeners[pkgName];
+        }else{
+            this.cachedPackageListeners[pkgName]=this.extractPackageListeners(pkgName,pkgConfig);
+        }
+        let syncedTime=buildTime??await getWWWLastBuildTime();
+        this.cachedListenersLastBuildTime=Math.max(this.cachedListenersLastBuildTime,syncedTime);
+        await this.saveListenerCache();
+    }
+
+    async removeListenerCacheForPackage(pkgName:string){
+        await this.ensureListenerCacheLoaded();
+        if(this.cachedPackageListeners[pkgName]!=undefined){
+            delete this.cachedPackageListeners[pkgName];
+            await this.saveListenerCache();
+        }
+    }
+
+    async handleBuildNotification(pkgName:string,context?:{previousBuildTime?:number,buildTime?:number}){
+        await this.ensureListenerCacheLoaded();
+        let previousBuildTime=context?.previousBuildTime;
+        let cacheSyncedBeforeBuild=previousBuildTime!=undefined && this.cachedListenersLastBuildTime>=previousBuildTime;
+        if(cacheSyncedBeforeBuild){
+            await this.updateListenerCacheForPackage(pkgName,context?.buildTime);
+        }else{
+            await this.rebuildListenerCache();
+        }
+    }
+
+    async getPackageListeners(eventType:PackageListenerEventType):Promise<PackageListenerEntry[]>{
+        await this.ensureListenerCacheLoaded();
+        let lastBuildTime=await getWWWLastBuildTime();
+        if(lastBuildTime>this.cachedListenersLastBuildTime){
+            await this.rebuildListenerCache();
+        }
+        let result=new Array<PackageListenerEntry>();
+        for(let pkgName in this.cachedPackageListeners){
+            let list=this.cachedPackageListeners[pkgName][eventType];
+            if(list!=undefined){
+                result.push(...list);
+            }
+        }
+        return result;
+    }
+}
+export let PackageDatabases=new CPackageDatabases();
+
+export async function __packageDatabasesOnBuild(pkgName:string,context?:{previousBuildTime?:number,buildTime?:number}){
+    await PackageDatabases.handleBuildNotification(pkgName,context);
+}
+if(listener.onBuild.find(t1=>t1.module===__name__ && t1.func==='__packageDatabasesOnBuild')==undefined){
+    listener.onBuild.push({module:__name__,func:'__packageDatabasesOnBuild'});
 }
 
 export async function updatePackagesDatabase(pkgNameOrPxseedConfig?:string|PxseedConfig){
@@ -321,7 +521,7 @@ export async function updatePackagesDatabase(pkgNameOrPxseedConfig?:string|Pxsee
             pxseedConfig=pkgNameOrPxseedConfig;
         }
         let pkgConfig=getPMConfigFromPcfg(pxseedConfig);
-        await RepositoriesRegistry.upgradeFromPkgConfig(pkgConfig);
+        await PackageDatabases.upgradeFromPkgConfig(pkgConfig);
     }
 }
 
@@ -338,7 +538,7 @@ async function getOutputDirForPakcage(pkgname:string){
 let pendingInstallingTask=new Map<string,future<void>>();
 
 export async function installLocalPackage(path2:string,options?:{offline?:boolean}){
-    const {fs,path,wwwroot}=await getNodeCompatApi();
+    const {fs,path}=await getNodeCompatApi();
     let pxseedConfig=await utilsi.readJson(path.join(path2,"pxseed.config.json")) as PxseedConfig;
     let pkgname=pxseedConfig.name as string;
     if(pendingInstallingTask.get(pkgname)!=undefined){
@@ -347,14 +547,14 @@ export async function installLocalPackage(path2:string,options?:{offline?:boolea
     }
     pendingInstallingTask.set(pkgname,new future())
     try{
-        let destDir=options?.offline?path2:await getSourceDirForPackage(pkgname);
+        let destDir=await getSourceDirForPackage(pkgname);
         await fs.mkdir(destDir,{recursive:true});
         if(path2!=destDir){
             await copyFilesNewer(destDir,path2);
         }
         //add repositories before dependencies resolving.
         let pkgConfig=getPMConfigFromPcfg(pxseedConfig);
-        await RepositoriesRegistry.upgradeFromPkgConfig(pkgConfig);
+        await PackageDatabases.upgradeFromPkgConfig(pkgConfig);
         if(pkgConfig?.dependencies!=undefined && options?.offline!==true){
             for(let dep of pkgConfig.dependencies){
                 let config=await getPxseedConfigForPackage(dep);
@@ -376,11 +576,7 @@ export async function installLocalPackage(path2:string,options?:{offline?:boolea
             }
         }
         try{
-            if(options?.offline){
-                await buildPackageFromSourceDir(pkgname,destDir);
-            }else{
-                await buildPackageAndNotfiy(pkgname);
-            }
+            await buildPackageAndNotfiy(pkgname);
         }catch(err:any){
             throwIfAbortError(err);
             log.error(err+err.stack);
@@ -396,7 +592,7 @@ export async function installLocalPackage(path2:string,options?:{offline?:boolea
 
 
 export async function getUrlTemplateFromScopeName(scopeName:string){
-    return RepositoriesRegistry.getScopeRepo(scopeName);
+    return PackageDatabases.getScopeRepo(scopeName);
 }
 
 export async function getRepoInfoFromPkgName(pkgFullName:string){
@@ -404,7 +600,7 @@ export async function getRepoInfoFromPkgName(pkgFullName:string){
     let [scope,subname]=parts.slice(0,2) as [string,string?];
     let path=parts.slice(2);
     subname=subname??'';
-    let repos=await RepositoriesRegistry.getScopeRepo(scope);
+    let repos=await PackageDatabases.getScopeRepo(scope);
     function *iterUrl(){
         if(repos==undefined){
             return
@@ -422,8 +618,8 @@ export async function getRepoInfoFromPkgName(pkgFullName:string){
     }
 }
 
-
-async function buildPackageFromSourceDir(pkgName:string,buildPath:string){
+export async function buildPackageAndNotfiy(pkgName:string){
+    let buildPath=await getSourceDirForPackage(pkgName);
     let { processDirectory } =await import('pxseedBuildScript/buildlib');
     let wrapConsole={...globalThis.console};
     let curTask=Task.currentTask;
@@ -431,16 +627,18 @@ async function buildPackageFromSourceDir(pkgName:string,buildPath:string){
     wrapConsole.info=(...msg:any[])=>{curTask?.fork(function*(){log.info(...msg)}).run();};
     wrapConsole.warn=(...msg:any[])=>{curTask?.fork(function*(){log.warn(...msg)}).run();};
     wrapConsole.error=(...msg:any[])=>{curTask?.fork(function*(){log.error(...msg)}).run();};
+    let previousBuildTime=await getWWWLastBuildTime();
     await withConsole(wrapConsole,()=>processDirectory(buildPath));
-    listener.onBuild.forEach((l)=>{import(l.module).then(m=>m[l.func](pkgName)).catch(()=>{})});
+    let buildTime=await getWWWLastBuildTime();
+    await Promise.allSettled(listener.onBuild.map(async (l)=>{
+        try{
+            let m=await import(l.module);
+            await m[l.func](pkgName,{previousBuildTime,buildTime});
+        }catch(err){}
+    }));
     try{
         await updatePackagesDatabase(pkgName);
     }catch(err){}
-}
-
-export async function buildPackageAndNotfiy(pkgName:string){
-    let buildPath=await getSourceDirForPackage(pkgName);
-    await buildPackageFromSourceDir(pkgName,buildPath);
 }
 
 export async function uninstallPackage(pkgname:string){
@@ -449,6 +647,7 @@ export async function uninstallPackage(pkgname:string){
     await fs.rm(dir1,{recursive:true}).catch(_=>{})
     dir1=await getOutputDirForPakcage(pkgname);
     await cleanBuildStatus(dir1).catch(_=>{})
+    await PackageDatabases.removeListenerCacheForPackage(pkgname);
     listener.onUninstall.forEach((l)=>import(l.module).then(m=>m[l.func](pkgname)));
 }
 
@@ -813,12 +1012,10 @@ async function buildPackagesArchive(packageNames?:string[]):Promise<ExportPackag
         }
     }catch(err){}
     let fileEntries=Array.from(fileMap.entries()).map(([p,data])=>({path:p,data}));
-    let repos=await RepositoriesRegistry.ensureRepoCfg();
     let metadata:PackageArchiveMetadata={
         format:'pxseed-package-archive',
         version:packageArchiveVersion,
         createdAt:GetCurrentTime().getTime(),
-        repos,
         packages:orderedPackages,
         files:fileEntries.map(t1=>({path:t1.path,size:t1.data.byteLength})),
     };
@@ -866,12 +1063,6 @@ export async function importPackagesArchive(archive:Uint8Array|ArrayBuffer):Prom
     let {metadata,files}=parsePackageArchive(archiveBytes);
     const {fs,path,wwwroot}=await getNodeCompatApi();
     let rootDir=path.join(wwwroot,'..');
-    let scopeRepos=metadata.repos?.repositories?.scope;
-    if(scopeRepos!=undefined){
-        for(let scopeName in scopeRepos){
-            await RepositoriesRegistry.setScopeRepo(scopeName,scopeRepos[scopeName]);
-        }
-    }
     for(let file of files){
         let target=path.join(rootDir,...file.path.split('/'));
         await fs.mkdir(path.dirname(target),{recursive:true});
@@ -911,33 +1102,8 @@ export async function cleanPackageInstallCache(){
     await fs.rm(path.join(wwwroot,...__name__.split('/'),'..','__temp'),{recursive:true});
 }
 
-let cachedListenersList=new Map<string,{listeners:Array<{module:string,func:string}>}>();
-let cachedListenersUpdateTime=0;
-export async function getPackageListeners(eventType:'onServerStartup'|'onWebuiStartup'|'onInstalled'):Promise<Array<{module:string,func:string}>>{
-    let lastBuildTime=await getWWWLastBuildTime();
-    if(lastBuildTime>cachedListenersUpdateTime){
-        cachedListenersList.clear();
-        cachedListenersUpdateTime=GetCurrentTime().getTime();
-    }
-    if(cachedListenersList.get(eventType)==undefined){
-        let result=new Array<{module:string,func:string}>()
-        for(let pkg of await listPackagesArray('')){
-            let pmcfg=getPMConfigFromPcfg(pkg);
-            if(pmcfg!=null){
-                if(pmcfg[eventType]!=null){
-                    try{
-                        let t1={...pmcfg[eventType]};
-                        if(/^\.\.?\//.test(t1.module)){
-                            t1.module=path.join(pkg.name,t1.module)
-                        }
-                        result.push(t1);
-                    }catch(err){};
-                }
-            }
-        }
-        cachedListenersList.set(eventType,{listeners:result});
-    }
-    return cachedListenersList.get(eventType)!.listeners;
+export async function getPackageListeners(eventType:PackageListenerEventType):Promise<Array<{module:string,func:string}>>{
+    return await PackageDatabases.getPackageListeners(eventType);
 }
 
 export async function blockHttpAccessToStaticFileInWWW(path2:string){
