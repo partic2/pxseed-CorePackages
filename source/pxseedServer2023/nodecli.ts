@@ -40,6 +40,37 @@ async function cliMain(){
         await import('./nodeentry');
         setCliOption({autoExitAfterAllCodeSettled:false})
     }
+    cli.codeContext.localScope.exitServer=async ()=>{
+        let {buildTjs}=await import('partic2/tjshelper/tjsbuilder');
+        let {getWWWRoot}=await import('partic2/jsutils1/webutils');
+        let tjs=await buildTjs();
+        let config=JSON.parse(new TextDecoder().decode(
+            await tjs.readFile(getWWWRoot()+'/pxseedServer2023/config.json')
+        )) as {pxseedBase?:string,listenOn?:{host:string,port:number},pxprpcKey?:string|null};
+        if(config.listenOn==null){
+            throw new Error('listenOn not configured in pxseedServer2023/config.json');
+        }
+        let host=config.listenOn.host;
+        if(host=='0.0.0.0'||host=='::'){
+            host='127.0.0.1';
+        }
+        let wsUrl=`ws://${host}:${config.listenOn.port}${config.pxseedBase??'/pxseed'}/pxprpc/0`;
+        if(config.pxprpcKey!=null){
+            wsUrl+='?key='+encodeURIComponent(config.pxprpcKey);
+        }
+        let {WebSocketIo}=await import('pxprpc/backend');
+        let {Client}=await import('pxprpc/base');
+        let {RpcExtendClient1}=await import('pxprpc/extend');
+        let client1=new RpcExtendClient1(new Client(await new WebSocketIo().connect(wsUrl)));
+        await client1.init();
+        try{
+            let {defaultPxseedServer2023Invoker}=await import('./clientFunction');
+            await defaultPxseedServer2023Invoker.init(client1);
+            await defaultPxseedServer2023Invoker.exit();
+        }finally{
+            client1.close();
+        }
+    }
     cli.codeContext.localScope.buildAndStartServer=async ()=>{
         let {processDirectory}=await import('pxseedBuildScript/buildlib');
         let loader1=await import('pxseedBuildScript/loaders')

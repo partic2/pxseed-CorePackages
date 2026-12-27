@@ -10,7 +10,9 @@ let log=logger.getLogger(__name__)
 
 export let defaultGitClient=new Singleton(async ()=>{
     const {fs}=await getNodeCompatApi()
-    globalThis.Buffer=(await import('buffer')).Buffer
+    if(globalThis.Buffer==undefined){
+        globalThis.Buffer=(await import('buffer')).Buffer
+    }
     async function request(c:{
         onProgress?:any
         url:string,
