@@ -25,7 +25,6 @@ if(!rpcWorkerInitModule.includes(__name__)){
 export interface PxseedServer2023StartupConfig{
     pxseedBase?:string,
     listenOn?:{host:string,port:number},
-    broadcastUdpPorts?:number[],
     initModule?:string[],
     //If key!==null. Client should provide url parameter 'key' to get authorization from websocket.
     //DON'T expose the config file to public, if pxprpc is accessible from public. 
@@ -288,11 +287,23 @@ export async function getConnectionForServerHost(){
     }
 }
 
-//Server information API should only used through "./clientFunction" module
+//Server information API(with __ prefix) Can only be used in ServerHost runtime, Other worker/runtime should only be used through "./clientFunction"
+
+
 let serverInformation=new Array<string>();
+//Only use for 3rd-party server information query implementation,Can only be used in ServerHost runtime.
+export let cachedRemoteServerInformation:Record<string,string[]>={};
+export let broadcastToQueryServerInformation=new Map<string,()=>Promise<void>>();
+export let ensureBroadcastEndpoint=new Map<string,()=>Promise<void>>();
+
 let udpBroadcastEndpoint:tjs.DatagramEndpoint|null=null;
-let cachedRemoteServerInformation:Record<string,string[]>={};
-async function ensureUdpBroadcastEndpoint(){
+broadcastToQueryServerInformation.set('default',async ()=>{
+    let {utf8conv}=await import('partic2/CodeRunner/jsutils2');
+    for(let port of __getBroadcastUdpPorts()){
+        udpBroadcastEndpoint?.send(utf8conv('?'),{family:4,ip:'255.255.255.255',port});
+    }
+});
+ensureBroadcastEndpoint.set('default',async ()=>{
     if(udpBroadcastEndpoint!=null)return;
     let tjs=await buildTjs();
     udpBroadcastEndpoint=await tjs.listen('udp','0.0.0.0',config.listenOn?.port??2081) as tjs.DatagramEndpoint;
@@ -317,26 +328,36 @@ async function ensureUdpBroadcastEndpoint(){
             }
         }
     })();
-}
+});
 export async function __serverHostSetServerInformation(info:string[]){
-    await ensureUdpBroadcastEndpoint();
+    await Promise.allSettled(Array.from(ensureBroadcastEndpoint.values()).map(f=>f()));
     assert(!info.includes('?'),'"?" is reserved for broadcast query.');
     serverInformation=info;
 }
 export async function __serverHostGetServerInformation(){
     return serverInformation;
 }
-export async function __serverHostBroadcastToQueryServerInformation(waitSecond?:number){
-    let {utf8conv}=await import('partic2/CodeRunner/jsutils2');
-    waitSecond=waitSecond??1;
-    await ensureUdpBroadcastEndpoint();
-    cachedRemoteServerInformation={};
-    udpBroadcastEndpoint!.send(utf8conv('?'),{family:4,ip:'255.255.255.255',port:config.listenOn?.port??2081});
-    if(config.broadcastUdpPorts!=undefined){
-        for(let k1 of config.broadcastUdpPorts){
-            udpBroadcastEndpoint!.send(utf8conv('?'),{family:4,ip:'255.255.255.255',port:k1});
-        }
+let extraBroadcastUdpPorts=new Set<number>();
+export function __addBroadcastUdpPort(port:number){
+    extraBroadcastUdpPorts.add(port);
+}
+export function __removeBroadcastUdpPort(port:number){
+    extraBroadcastUdpPorts.delete(port);
+}
+export function __getBroadcastUdpPorts(){
+    let ports=new Set<number>();
+    let listenPort=config.listenOn?.port??2081;
+    ports.add(listenPort);
+    for(let port of extraBroadcastUdpPorts){
+        ports.add(port);
     }
+    return Array.from(ports);
+}
+export async function __serverHostBroadcastToQueryServerInformation(waitSecond?:number){
+    waitSecond=waitSecond??1;
+    await Promise.allSettled(Array.from(ensureBroadcastEndpoint.values()).map(f=>f()));
+    cachedRemoteServerInformation={};
+    await Promise.allSettled(Array.from(broadcastToQueryServerInformation.values()).map(f=>f()));
     await sleep(waitSecond*1000);
     let result=cachedRemoteServerInformation;
     cachedRemoteServerInformation={};

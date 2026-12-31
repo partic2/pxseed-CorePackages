@@ -623,7 +623,7 @@ class NodeUdpSocket implements DatagramEndpoint{
     recvQueue=new ArrayWrap2<{msg: Buffer<ArrayBuffer>, rinfo: dgram.RemoteInfo}|{error:Error}>();
     async listen(port:number,bindTo:string){
         let type:'udp6'|'udp4'=bindTo.includes(':')?'udp6':'udp4';
-        if(type='udp4'){
+        if(type=='udp4'){
             this.localAddress.family=4;
         }else{
             this.localAddress.family=6;
@@ -648,7 +648,7 @@ class NodeUdpSocket implements DatagramEndpoint{
     }
     async connect(port:number,connectTo:string){
         let type:'udp6'|'udp4'=connectTo.includes(':')?'udp6':'udp4';
-        if(type='udp4'){
+        if(type=='udp4'){
             this.localAddress.family=4;
         }else{
             this.localAddress.family=6;

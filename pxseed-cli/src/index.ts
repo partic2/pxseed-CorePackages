@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 
+const pxseedCorePackageUrl=[
+    'https://gitee.com/partic/pxseed-CorePackages.git',
+    'https://cnb.cool/partic2/pxseed-CorePackages.git',
+    'https://github.com/partic2/pxseed-CorePackages.git',
+];
 
 (async ()=>{
     if(globalThis.process?.versions?.node!=undefined){
         const process=await import('process')
         let pxseedHome=process.env['PXSEED_HOME'];
+        let fetchUrl=process.env['PXSEED_FETCH_URL'];
         const os=await import('os');
         const path=await import('path');
         const fs=await import('fs/promises');
@@ -18,11 +24,7 @@
                 await fs.access(path2);
                 return true;
             }catch(err:any){
-                if(err.name='ENOENT'){
-                    return false;
-                }else{
-                    throw err;
-                }
+                return false;
             }
         }
         const child_process=await import('child_process');
@@ -38,13 +40,31 @@
                 proc.on('close',resolve);
             }));
         }
+        async function tryClone(url:string){
+            let r=await runCommand(`git clone ${url} "${pxseedHome}"`);
+            if(r!=0){
+                console.info(`fetch failed, abort. try next url.`);
+                return false;
+            }
+            return true;
+        }
         if(!await fileExisted(path.join(pxseedHome,'script','buildAndRun.js'))){
             await fs.mkdir(pxseedHome,{recursive:true});
             console.info(`pxseed CorePackge don't setup yet. Using "git" to fetch it.`);
             //Should we change to use isomorphic-git to avoid "git" dependencies?
-            console.info(`git clone https://gitee.com/partic/pxseed-CorePackages.git ${pxseedHome}`)
-            let r=await runCommand(`git clone https://gitee.com/partic/pxseed-CorePackages.git ${pxseedHome}`);
-            if(r!=0){
+            let fetched=false;
+            if(fetchUrl!=undefined && fetchUrl!=''){
+                fetched=await tryClone(fetchUrl);
+            }
+            if(!fetched){
+                for(let url of pxseedCorePackageUrl){
+                    if(await tryClone(url)){
+                        fetched=true;
+                        break;
+                    }
+                }
+            }
+            if(!fetched){
                 console.info('fetch failed, abort.')
                 process.exit(1);
             }

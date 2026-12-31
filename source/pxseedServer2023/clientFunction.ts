@@ -8,7 +8,7 @@ import { importRemoteModule, ServerHostRpc } from 'partic2/pxprpcClient/registry
 export class PxseedServer2023Function{
     client1?: RpcExtendClient1|future<RpcExtendClient1>;
     remoteModule?:typeof import('./pxseedhttpserver')
-    initMutex=new mutex();
+    protected initMutex=new mutex();
     async init(client1?:RpcExtendClient1|future<RpcExtendClient1>){
         return this.initMutex.exec(async ()=>{
             if(this.remoteModule!=undefined){
@@ -58,6 +58,15 @@ export class PxseedServer2023Function{
     async broadcastToQueryServerInformation(waitSecond?:number){
         return this.remoteModule!.__serverHostBroadcastToQueryServerInformation(waitSecond);
     }
+    async addBroadcastUdpPort(port:number){
+        return this.remoteModule!.__addBroadcastUdpPort(port);
+    }
+    async removeBroadcastUdpPort(port:number){
+        return this.remoteModule!.__removeBroadcastUdpPort(port);
+    }
+    async getBroadcastUdpPorts(){
+        return this.remoteModule!.__getBroadcastUdpPorts();
+    }
 }
 
 export let defaultPxseedServer2023Invoker=new PxseedServer2023Function();
@@ -72,4 +81,13 @@ export async function getServerInformation(){
 }
 export async function broadcastToQueryServerInformation(waitSecond?:number){
     return await defaultPxseedServer2023Invoker.broadcastToQueryServerInformation(waitSecond);
+}
+export async function addBroadcastUdpPort(port:number){
+    await defaultPxseedServer2023Invoker.addBroadcastUdpPort(port);
+}
+export async function removeBroadcastUdpPort(port:number){
+    await defaultPxseedServer2023Invoker.removeBroadcastUdpPort(port);
+}
+export async function getBroadcastUdpPorts(){
+    return await defaultPxseedServer2023Invoker.getBroadcastUdpPorts();
 }
