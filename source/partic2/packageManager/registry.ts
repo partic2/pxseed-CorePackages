@@ -724,9 +724,14 @@ export async function listPackagesArray(filterString:string){
 export async function upgradePackage(pkgname:string){
     const {fs,path,wwwroot}=await getNodeCompatApi();
     let pkgdir=await getSourceDirForPackage(pkgname)
-    let pxseedConfig=await utilsi.readJson(path.join(pkgdir,'pxseed.config.json')) as PxseedConfig;
-    await fs.access(path.join(pkgdir,'.git'));
-    await pkgfetcheri.upgradeGitPackage(pkgdir);
+    try{
+        await fs.access(path.join(pkgdir,'.git'));
+        await pkgfetcheri.upgradeGitPackage(pkgdir);
+    }catch(err){
+        throwIfAbortError(err);
+        let {localPath}=await fetchPackage(pkgname);
+        pkgdir=localPath;
+    }
     await installLocalPackage(pkgdir);
 }
 
@@ -891,7 +896,6 @@ async function collectPackageFiles(fs:any,path:any,dir:string,archiveDir:string,
     }
     entries.sort((a:any,b:any)=>String(a.name).localeCompare(String(b.name)));
     for(let entry of entries){
-        if(entry.name==='.git'||entry.name==='node_modules')continue;
         let full=path.join(dir,entry.name);
         if(entry.isDirectory()){
             await collectPackageFiles(fs,path,full,archiveDir+'/'+entry.name,fileMap,maxDepth-1);
